@@ -1,0 +1,128 @@
+/* =========================================================
+   theme.css — 履修の達人 共通デザイントークン
+   紫ベース × かわいいドット絵ゲーム風
+   ========================================================= */
+
+:root {
+  /* ---- 紫パレット（濃い → 淡い） ---- */
+  --purple-900: #2a1846; /* 一番濃い：輪郭線・文字 */
+  --purple-800: #3d2466;
+  --purple-700: #563293;
+  --purple-600: #7445bf;
+  --purple-500: #9361e0; /* メインカラー */
+  --purple-400: #b18bf0;
+  --purple-300: #cdb4f7;
+  --purple-200: #e4d6fb;
+  --purple-100: #f3ecfe; /* 背景 */
+
+  /* ---- アクセント（ゲームっぽい差し色） ---- */
+  --pink: #ff8fc8;
+  --pink-dark: #d65a9c;
+  --mint: #7fe0c2;
+  --mint-dark: #3fae8e;
+  --yellow: #ffe066;
+  --yellow-dark: #d9a92b;
+  --red: #ff6b7f;
+  --red-dark: #c73e55;
+
+  /* ---- 役割ごとの色 ---- */
+  --color-bg: var(--purple-100);
+  --color-surface: #ffffff;
+  --color-surface-alt: var(--purple-200);
+  --color-text: var(--purple-900);
+  --color-text-sub: var(--purple-700);
+  --color-outline: var(--purple-900);
+  --color-primary: var(--purple-500);
+  --color-primary-dark: var(--purple-700);
+
+  /* 科目区分の色分け（必修・選択のみ） */
+  --course-required: var(--yellow); /* 必修：ラベル */
+  --course-required-bg: #fff6cc; /* 必修：時間割のマス */
+  --course-elective: var(--mint); /* 選択：ラベル */
+  --course-elective-bg: #dff7ef; /* 選択：時間割のマス */
+
+  /* 難易度ラベル（機能3：おすすめ／高難易度／データ不足）
+     科目区分の色（黄・ミント）と被らない色にし，記号でも区別する */
+  --label-recommend: var(--pink); /* おすすめ ★ */
+  --label-difficult: var(--red); /* 高難易度 ！ */
+  --label-nodata: #ffffff; /* データ不足 ？（点線） */
+
+  /* ---- ドット（1px = 画面上の1ドット） ---- */
+  --px: 4px;
+
+  /* ---- 文字 ---- */
+  --font-pixel: 'DotGothic16', 'Hiragino Sans', 'Yu Gothic', monospace;
+  --fs-xs: 12px;
+  --fs-sm: 14px;
+  --fs-md: 16px;
+  --fs-lg: 20px;
+  --fs-xl: 28px;
+
+  /* ---- 余白 ---- */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 24px;
+  --sp-6: 32px;
+
+  /* ---- ドット風の枠線（角が欠けた四角）----
+     box-shadow で描くので border-radius は使わない */
+  --pixel-border:
+    0 calc(var(--px) * -1) 0 0 var(--color-outline), 0 var(--px) 0 0 var(--color-outline),
+    calc(var(--px) * -1) 0 0 0 var(--color-outline), var(--px) 0 0 0 var(--color-outline);
+  /* 枠線 + 右下の影 */
+  --pixel-border-shadow:
+    var(--pixel-border), var(--px) calc(var(--px) * 2) 0 0 var(--purple-400),
+    calc(var(--px) * 2) var(--px) 0 0 var(--purple-400);
+}
+
+/* ---------- ベース ---------- */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+}
+
+body {
+  font-family: var(--font-pixel);
+  font-size: var(--fs-md);
+  line-height: 1.6;
+  color: var(--color-text);
+  background-color: var(--color-bg);
+  /* うっすら方眼（ドット感） */
+  background-image:
+    linear-gradient(var(--purple-200) 1px, transparent 1px),
+    linear-gradient(90deg, var(--purple-200) 1px, transparent 1px);
+  background-size: 16px 16px;
+  -webkit-font-smoothing: none; /* ドットフォントをくっきり */
+  font-smooth: never;
+}
+
+img,
+svg {
+  image-rendering: pixelated;
+}
+
+::selection {
+  background: var(--pink);
+  color: var(--purple-900);
+}
+
+/* スクロールバーもドット風に */
+::-webkit-scrollbar {
+  width: 12px;
+  height: 12px;
+}
+::-webkit-scrollbar-track {
+  background: var(--purple-200);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--purple-500);
+  border: 2px solid var(--purple-900);
+}
