@@ -122,6 +122,36 @@
   background: var(--course-elective);
 }
 
+/* 難易度ラベル：記号つき（色だけに頼らない） */
+.px-badge--recommend,
+.px-badge--difficult,
+.px-badge--nodata {
+  white-space: nowrap;
+}
+.px-badge--recommend {
+  background: var(--label-recommend);
+}
+.px-badge--recommend::before {
+  content: '★';
+  margin-right: 2px;
+}
+.px-badge--difficult {
+  background: var(--label-difficult);
+  color: #fff;
+}
+.px-badge--difficult::before {
+  content: '！';
+}
+.px-badge--nodata {
+  background: var(--label-nodata);
+  color: var(--color-text-sub);
+  box-shadow: none;
+  outline: 2px dashed var(--purple-400);
+}
+.px-badge--nodata::before {
+  content: '？';
+}
+
 /* ---------- 入力欄 ---------- */
 .px-input,
 .px-select {

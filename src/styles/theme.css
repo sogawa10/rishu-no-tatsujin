@@ -41,6 +41,12 @@
   --course-elective: var(--mint); /* 選択：ラベル */
   --course-elective-bg: #dff7ef; /* 選択：時間割のマス */
 
+  /* 難易度ラベル（機能3：おすすめ／高難易度／データ不足）
+     科目区分の色（黄・ミント）と被らない色にし，記号でも区別する */
+  --label-recommend: var(--pink); /* おすすめ ★ */
+  --label-difficult: var(--red); /* 高難易度 ！ */
+  --label-nodata: #ffffff; /* データ不足 ？（点線） */
+
   /* ---- ドット（1px = 画面上の1ドット） ---- */
   --px: 4px;
 
