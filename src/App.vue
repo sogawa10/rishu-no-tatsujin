@@ -8,21 +8,10 @@ import SetupDialog from './components/SetupDialog.vue'
 
 const store = useStore()
 
-// 初回設定画面を表示するか（保存データがないときだけ true）
-const showSetup = ref(false)
-
 // 起動時にローカルストレージの保存データを読み戻す（仕様書6章 restoreState）
-// TODO(store完成後): この if/else をやめて，下の2行だけにする
-//   const hasSavedData = store.restoreState()
-//   showSetup.value = !hasSavedData
-if (typeof store.restoreState === 'function') {
-  const hasSavedData = store.restoreState()
-  showSetup.value = !hasSavedData
-} else {
-  // restoreState が未実装なだけで，「保存データなし」ではない．
-  // そのため初回設定画面は出さない（出すと，保存データがある人にも毎回出てしまう）．
-  console.warn('[App] store.restoreState が未実装のため，保存データの読み込みを行っていません')
-}
+// 保存データがなければ初回設定画面を表示する
+const hasSavedData = store.restoreState()
+const showSetup = ref(!hasSavedData)
 </script>
 
 <template>
