@@ -100,7 +100,7 @@
   font-size: var(--fs-sm);
 }
 
-/* ---------- バッジ（難易度ラベル・単位など） ---------- */
+/* ---------- バッジ（科目区分・単位など） ---------- */
 .px-badge {
   display: inline-block;
   padding: 0 var(--sp-2);
@@ -108,21 +108,18 @@
   font-size: var(--fs-xs);
   line-height: 20px;
   color: var(--purple-900);
-  background: var(--label-normal);
+  background: var(--purple-200);
   box-shadow:
     0 -2px 0 0 var(--color-outline),
     0 2px 0 0 var(--color-outline),
     -2px 0 0 0 var(--color-outline),
     2px 0 0 0 var(--color-outline);
 }
-.px-badge--recommend {
-  background: var(--label-recommend);
-}
-.px-badge--difficult {
-  background: var(--label-difficult);
-}
 .px-badge--required {
-  background: var(--yellow);
+  background: var(--course-required);
+}
+.px-badge--elective {
+  background: var(--course-elective);
 }
 
 /* ---------- 入力欄 ---------- */

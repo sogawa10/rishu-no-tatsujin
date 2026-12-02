@@ -35,13 +35,11 @@
   --color-primary: var(--purple-500);
   --color-primary-dark: var(--purple-700);
 
-  /* 難易度ラベル（仕様のラベル判定と対応） */
-  --label-recommend: var(--mint);
-  --label-recommend-dark: var(--mint-dark);
-  --label-difficult: var(--red);
-  --label-difficult-dark: var(--red-dark);
-  --label-normal: var(--purple-300);
-  --label-normal-dark: var(--purple-600);
+  /* 科目区分の色分け（必修・選択のみ） */
+  --course-required: var(--yellow); /* 必修：ラベル */
+  --course-required-bg: #fff6cc; /* 必修：時間割のマス */
+  --course-elective: var(--mint); /* 選択：ラベル */
+  --course-elective-bg: #dff7ef; /* 選択：時間割のマス */
 
   /* ---- ドット（1px = 画面上の1ドット） ---- */
   --px: 4px;
