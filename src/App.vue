@@ -42,26 +42,42 @@ const showSetup = ref(!hasSavedData)
 
   display: flex;
   flex-direction: column;
-  min-height: 100vh;
+  /* 画面の高さに収める．低すぎる画面では潰さずに，ページをスクロールする */
+  height: 100dvh;
+  min-height: 600px;
   padding: var(--sp-3);
   gap: var(--sp-3);
 }
 
 .app-main {
   flex: 1;
+  min-height: 0;
   display: grid;
   /* minmax(0, ...) は，中身が広くても比率が崩れないようにするため */
   grid-template-columns: minmax(0, var(--col-timetable)) minmax(0, var(--col-chat));
+  /* 時間割とチャットを，ヘッダーを除いた残りの高さいっぱいにする */
+  grid-template-rows: minmax(0, 1fr);
   gap: var(--sp-3);
-  align-items: start;
-  /* 縦積みのとき，余った高さが行の間に配られないようにする */
-  align-content: start;
+}
+
+/* 中身が多くても領域を押し広げない（スクロールは中の部品が行う） */
+.app-timetable,
+.app-chat {
+  min-height: 0;
 }
 
 /* 狭い画面では縦に積む（時間割 → チャット） */
 @media (max-width: 900px) {
+  .app {
+    height: auto;
+    min-height: 100vh;
+  }
+
   .app-main {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: none;
+    /* 余った高さが行の間に配られないようにする */
+    align-content: start;
   }
 }
 </style>
