@@ -3,14 +3,9 @@ import { getCourseContent } from './courseData.js'
 // 不足単位数の計算に用いる修得状況（落単は数えない）
 const COUNTED_STATUSES = ['修得', '履修中']
 
-// データベースにない科目は科目コードを持たない（null）
-function isManualCourse(course) {
-  return course.科目コード == null
-}
-
 // getCourseContent に渡す，科目コードとクラスの組
-function toCourseKey(course) {
-  return { 科目コード: course.科目コード, クラス: course.クラス ?? null }
+function toCourseKey(record) {
+  return { 科目コード: record.科目コード, クラス: record.クラス ?? null }
 }
 
 // 科目が区分の match をすべて満たすか（match がない最上位区分は，すべての科目が属する）
@@ -19,32 +14,36 @@ function matchesCategory(course, match) {
 }
 
 // 時間割のうち，開講期間（データベースにない科目は学期）が term の科目の単位の合計
-function sumTermCredits(database, timetable, term) {
+function sumTermCredits(database, records, manualCourses, term) {
   let total = 0
-  for (const course of timetable) {
-    if (isManualCourse(course)) {
-      if (course.学期 === term) total += course.単位
-      continue
-    }
-    const content = getCourseContent(database, toCourseKey(course))
+  for (const record of records) {
+    const content = getCourseContent(database, toCourseKey(record))
     if (content && content.開講期間 === term) total += content.単位
+  }
+  for (const course of manualCourses) {
+    if (course.学期 === term) total += course.単位
   }
   return total
 }
 
-// 区分ごとに修得単位数と不足単位数を求め，下位区分から順に table に追加する（5章の手順）．
+// 区分ごとに修得単位数と不足単位数を求める（5章の手順）．
 // courses には，上位区分の match をすべて満たす科目だけが入っている．
-// 戻り値の excess は，max_credits を超えたため数えなかった単位数で，上位区分の修得単位数からも除く．
-function calcCategory(node, courses, table) {
+// parentNames は上位区分の区分名の一覧（最上位区分の合計は含めない）で，最上位区分では null．
+// 戻り値の rows は，この区分とその下位区分の行を上位区分から順に並べたもの．
+// excess は max_credits を超えたため数えなかった単位数で，上位区分の修得単位数からも除く．
+function calcCategory(node, courses, parentNames) {
+  const names = parentNames === null ? [] : [...parentNames, node.id]
   const members = courses.filter((course) => matchesCategory(course, node.match))
   let earned = members.reduce((sum, course) => sum + course.単位, 0)
   let excess = 0
   let childShortage = 0
+  const childRows = []
 
   for (const child of node.children ?? []) {
-    const result = calcCategory(child, members, table)
+    const result = calcCategory(child, members, names)
     excess += result.excess
     childShortage += result.shortage
+    childRows.push(...result.rows)
   }
 
   earned -= excess
@@ -58,28 +57,26 @@ function calcCategory(node, courses, table) {
 
   // max_credits だけを持つ区分（情報工学専攻の専攻共通特殊講義）は上限の計算にのみ用い，表には含めない
   const capOnly = node.min_credits == null && node.max_credits != null
-  if (!capOnly) {
-    table.push({
-      区分: node.id,
-      min_credits: node.min_credits ?? null,
-      修得単位数: earned,
-      不足単位数: shortage,
-    })
+  const row = {
+    区分: names.length ? names.join('・') : node.id,
+    min_credits: node.min_credits ?? null,
+    修得単位数: earned,
+    不足単位数: shortage,
   }
+  const rows = capOnly ? childRows : [row, ...childRows]
 
-  return { shortage, excess }
+  return { shortage, excess, rows }
 }
 
 // 学部のみ対象（大学院では呼ばない）．
-// timetable は現在の学年の時間割で，科目コードとクラスの組（履修状況の要素でもよい）と，
-// データベースにない科目（科目コードを持たない）を1つの配列にまとめたもの．
+// records と manualCourses は，現在の学年の時間割（履修状況とデータベースにない科目）．
 // term は '春' または '秋'．
-export function getRegisteredCredits(database, config, timetable, term) {
-  const registered = sumTermCredits(database, timetable, term)
+export function getRegisteredCredits(database, config, records, manualCourses, term) {
+  const registered = sumTermCredits(database, records, manualCourses, term)
 
   let cap = config.term_credit_cap
   if (term === '秋') {
-    const springCredits = sumTermCredits(database, timetable, '春')
+    const springCredits = sumTermCredits(database, records, manualCourses, '春')
     cap = Math.min(cap, config.annual_credit_cap - springCredits)
   }
 
@@ -93,6 +90,8 @@ export function getRegisteredCredits(database, config, timetable, term) {
 
 // records は履修状況，manualCourses はデータベースにない科目（どちらも store のデータ）．
 // 修得状況が「修得」と「履修中」の科目を数えるため，時間割の科目をすべて修得した場合の見込みになる．
+// 不足単位表の区分は「選択・A・Ⅰ」のように上位区分の名前をつないだもので，
+// 5章の卒業・修了必要単位数表と同じく上位区分から順に並べ，合計は最後にする．
 export function getShortage(database, config, records, manualCourses) {
   const courses = []
   for (const record of records) {
@@ -104,12 +103,12 @@ export function getShortage(database, config, records, manualCourses) {
     if (COUNTED_STATUSES.includes(course.修得状況)) courses.push(course)
   }
 
-  const table = []
-  const total = calcCategory(config.requirements, courses, table)
+  const { shortage, rows } = calcCategory(config.requirements, courses, null)
+  const [totalRow, ...otherRows] = rows
 
   return {
-    不足単位表: table,
-    '卒業・修了までの不足単位数': total.shortage,
+    不足単位表: [...otherRows, totalRow],
+    '卒業・修了までの不足単位数': shortage,
   }
 }
 
