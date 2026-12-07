@@ -59,6 +59,24 @@ function findCourseName(words, start, { fullNames, aliases, maxLength }) {
   return exactMatch ?? aliasMatch
 }
 
+function parseClassNumber(value) {
+  const number = Number(value)
+  return /^\d+$/u.test(value) && Number.isSafeInteger(number) && number > 0 ? number : null
+}
+
+function readCourseListClass(words, start) {
+  const token = words[start]?.[0].normalize('NFKC') ?? ''
+  const match = token.match(/^クラス(?:番号)?:?([\dA-Za-z+./−-].*|)$/u)
+  if (!match) return null
+
+  const following = words[start + 1]?.[0].normalize('NFKC') ?? ''
+  const separateNumber = !match[1] && /^[-+−]?\d/u.test(following)
+  return {
+    number: parseClassNumber(separateNumber ? following : match[1]),
+    next: start + (separateNumber ? 2 : 1),
+  }
+}
+
 export function parseCourseList(database, input) {
   const [header, ...lines] = input.split(/\r\n|\n|\r/u)
   const heading = normalizeForComparison(header).match(/^([1-4])年(春|秋)学期$/u)
@@ -67,6 +85,7 @@ export function parseCourseList(database, input) {
     学期: heading ? heading[2] : null,
     見つかった科目の科目コードの一覧: [],
     見つからなかった科目名の一覧: [],
+    クラスを選ぶ必要がある科目名の一覧: [],
   }
   if (!heading) return result
 
@@ -78,18 +97,26 @@ export function parseCourseList(database, input) {
       let start = 0
       while (start < words.length) {
         const match = findCourseName(words, start, names)
-        const next = match?.next ?? start + 1
-        if (match?.courses.length === 1) {
-          const [{ 科目コード, クラス }] = match.courses
+        const nameEnd = match?.next ?? start + 1
+        const last = words[nameEnd - 1]
+        const inputName = entry.slice(words[start].index, last.index + last[0].length)
+        const selection = readCourseListClass(words, nameEnd)
+        const courses = match?.courses ?? []
+        const selected = selection
+          ? courses.filter(
+              (course) => selection.number !== null && course.クラス === selection.number,
+            )
+          : courses
+
+        if (selected.length === 1) {
+          const [{ 科目コード, クラス }] = selected
           result.見つかった科目の科目コードの一覧.push({ 科目コード, クラス })
+        } else if (match) {
+          result.クラスを選ぶ必要がある科目名の一覧.push(inputName)
         } else {
-          // 戻り値の仕様に候補一覧がないため，一意に確定できない名前もここに残す．
-          const last = words[next - 1]
-          result.見つからなかった科目名の一覧.push(
-            entry.slice(words[start].index, last.index + last[0].length),
-          )
+          result.見つからなかった科目名の一覧.push(inputName)
         }
-        start = next
+        start = selection?.next ?? nameEnd
       }
     }
   }
@@ -139,7 +166,7 @@ export function getGradeInfo(database, config, program, courseKey) {
   return {
     登録者数: registeredStudents,
     得点分布: scores
-      ? grades.map((grade) => ({ grade, percentage: scores[grade] ?? null }))
+      ? grades.map((評価) => ({ 評価, 割合: scores[評価] ?? null }))
       : '得点分布のデータがありません．',
     成績評価基準: formatGradingCriteria(course.成績評価基準),
     ラベル: label === 'なし' ? null : label,
@@ -193,7 +220,7 @@ export function recommendCourse(database, config, program, searchText, records) 
   )
 
   return candidates.slice(0, 5).map(({ courseKey, course }) => ({
-    科目コード: courseKey,
+    ...courseKey,
     科目名: course.科目名,
     ラベル: getLabel(config, program, course.登録者数 ?? null, course.得点分布 ?? null),
   }))
@@ -256,15 +283,15 @@ function readClassNumbers(question) {
     /クラス(?:番号)?\s*(?:(:)\s*)?([-\w.+/−~〜]+(?:(?:\s*(?:[,、・とや]|または)\s*|\s+)\d+)*)?/gu,
   )) {
     if (!colon && !value) continue
-    const number = Number(value)
-    if (!value || !/^\d+$/u.test(value) || !Number.isSafeInteger(number) || number < 1) return null
+    const number = parseClassNumber(value ?? '')
+    if (number === null) return null
     numbers.add(number)
   }
   return numbers
 }
 
-function chatReply(text, tables = []) {
-  return { text, tables }
+function chatReply(文, 表 = []) {
+  return { 文, 表 }
 }
 
 function displayValue(value) {
@@ -273,9 +300,9 @@ function displayValue(value) {
 
 function gradingCriteriaTable(criteria) {
   return {
-    title: '成績評価基準',
-    columns: ['評価項目', '割合', '注意事項'],
-    rows: criteria.map(({ 評価項目, 割合, 注意事項 }) => [評価項目, 割合, 注意事項]),
+    表題: '成績評価基準',
+    列: ['評価項目', '割合', '注意事項'],
+    行: criteria.map(({ 評価項目, 割合, 注意事項 }) => [評価項目, 割合, 注意事項]),
   }
 }
 
@@ -302,12 +329,9 @@ function formatCourseAnswer(database, config, program, course, showGrades) {
     if (ラベル) text.push(`【ラベル】${ラベル}`)
     if (Array.isArray(得点分布)) {
       tables.push({
-        title: '得点分布',
-        columns: ['評価', '割合'],
-        rows: 得点分布.map(({ grade, percentage }) => [
-          grade,
-          percentage == null ? '－' : `${percentage}%`,
-        ]),
+        表題: '得点分布',
+        列: ['評価', '割合'],
+        行: 得点分布.map(({ 評価, 割合 }) => [評価, 割合 == null ? '－' : `${割合}%`]),
       })
     }
     return chatReply(text.join('\n'), [...tables, criteria])
@@ -319,9 +343,9 @@ function formatCourseAnswer(database, config, program, course, showGrades) {
     `【教科書】\n${info.教科書.join('\n') || '教科書のデータがありません．'}`,
   ]
   const basic = {
-    title: '基本情報',
-    columns: ['項目', '内容'],
-    rows: Object.entries(info.基本情報).map(([item, value]) => [item, displayValue(value)]),
+    表題: '基本情報',
+    列: ['項目', '内容'],
+    行: Object.entries(info.基本情報).map(([item, value]) => [item, displayValue(value)]),
   }
   return chatReply(text.join('\n\n'), [basic, criteria])
 }
@@ -336,9 +360,9 @@ function formatTimetableAnswer(database, result, checking) {
   const { 不足単位表, 追加候補の科目コードの一覧, 代替案 = [] } = result
   const tables = [
     {
-      title: '不足単位表',
-      columns: ['区分', '必要単位', '修得単位（見込み）', '不足単位'],
-      rows: 不足単位表.map(({ 区分, min_credits, 修得単位数, 不足単位数 }) => [
+      表題: '不足単位表',
+      列: ['区分', '必要単位', '修得単位（見込み）', '不足単位'],
+      行: 不足単位表.map(({ 区分, min_credits, 修得単位数, 不足単位数 }) => [
         区分,
         displayValue(min_credits),
         修得単位数,
@@ -346,9 +370,9 @@ function formatTimetableAnswer(database, result, checking) {
       ]),
     },
     {
-      title: '追加候補',
-      columns: ['科目名', '開講期間', '開講曜日', '開講講時'],
-      rows: 追加候補の科目コードの一覧.map((courseKey) => {
+      表題: '追加候補',
+      列: ['科目名', '開講期間', '開講曜日', '開講講時'],
+      行: 追加候補の科目コードの一覧.map((courseKey) => {
         const course = getCourseContent(database, courseKey)
         return [
           courseDisplayName(course?.科目名 ?? String(courseKey.科目コード), courseKey.クラス),
@@ -361,11 +385,11 @@ function formatTimetableAnswer(database, result, checking) {
   ]
   if (checking) {
     tables.push({
-      title: '代替案',
-      columns: ['元の科目', '代替候補'],
-      rows: 代替案.flatMap(({ courseKey, candidates }) => {
-        const original = nameFromCourseKey(database, courseKey)
-        return candidates.map((key) => [original, nameFromCourseKey(database, key)])
+      表題: '代替案',
+      列: ['元の科目', '代替候補'],
+      行: 代替案.flatMap(({ 高難易度の科目, 代替候補の科目コードの一覧 }) => {
+        const original = nameFromCourseKey(database, 高難易度の科目)
+        return 代替候補の科目コードの一覧.map((key) => [original, nameFromCourseKey(database, key)])
       }),
     })
   }
@@ -431,10 +455,10 @@ export function answerChat(
     if (!courses.length) return chatReply('その内容に合う未修得の科目が見つかりませんでした．')
     return chatReply('学びたい内容に合う未修得の科目です．', [
       {
-        title: '推薦科目',
-        columns: ['科目名', '難易度ラベル'],
-        rows: courses.map(({ 科目コード, 科目名, ラベル }) => [
-          courseDisplayName(科目名, 科目コード.クラス),
+        表題: '推薦科目',
+        列: ['科目名', '難易度ラベル'],
+        行: courses.map(({ クラス, 科目名, ラベル }) => [
+          courseDisplayName(科目名, クラス),
           ラベル === 'なし' ? '' : ラベル,
         ]),
       },
