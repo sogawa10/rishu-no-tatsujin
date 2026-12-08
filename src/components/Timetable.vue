@@ -4,16 +4,14 @@ import { useStore } from '../store'
 import { getTermCourses } from '../logic/timetable.js'
 import { getRegisteredCredits } from '../logic/credits.js'
 import SlotDialog from './SlotDialog.vue'
-import ManualCourseForm from './ManualCourseForm.vue'
 import NextTermDialog from './NextTermDialog.vue'
 
 const DAYS = ['月', '火', '水', '木', '金', '土']
 const PERIODS = [1, 2, 3, 4, 5, 6, 7]
-const INTENSIVE_KINDS = ['集中', 'インターネット']
 
 const store = useStore()
 
-// ---- storeのデータの読み取り（キー名はここだけに書く） ----
+// ---- storeのデータの読み取り ----
 // meta：所属，現在の学年，現在の時期（4章）／courseData：loadDataの出力（6章）
 const ready = computed(() => store.meta !== null && store.courseData !== null)
 const grade = computed(() => store.meta.現在の学年)
@@ -37,24 +35,23 @@ const yearManual = computed(() => store.manualCourses.filter((m) => m.学年 ===
 const termRecords = computed(() => yearRecords.value.filter((r) => r.学期 === term.value))
 const termManual = computed(() => yearManual.value.filter((m) => m.学期 === term.value))
 
-// getTermCourses：[曜日・講時のある科目の一覧, 集中・インターネットの科目の一覧]
+// getTermCourses：{ コマの科目, 集中・インターネットの科目 }
 const termCourses = computed(() =>
   getTermCourses(store.courseData.データベース, termRecords.value, termManual.value),
 )
-const slotCourses = computed(() => termCourses.value[0])
-const intensiveCourses = computed(() => termCourses.value[1])
+const slotCourses = computed(() => termCourses.value.コマの科目)
+const intensiveCourses = computed(() => termCourses.value['集中・インターネットの科目'])
 
-// getRegisteredCredits（学部のみ）：[登録単位数, 上限, 残り登録可能単位数, 登録不足]
+// getRegisteredCredits（学部のみ）：{ 登録単位数, 上限, 残り登録可能単位数, 登録不足 }
 const credits = computed(() => {
   if (isGraduate.value) return null
-  const [registered, cap, , short] = getRegisteredCredits(
+  return getRegisteredCredits(
     store.courseData.データベース,
     store.courseData.設定ファイル,
     yearRecords.value,
     yearManual.value,
     term.value,
   )
-  return { registered, cap, short }
 })
 
 // ---- マスの配置 ----
@@ -102,18 +99,14 @@ function gridPlace(day, start, span = 1) {
 function typeOf(course) {
   return course.科目区分1 === '必修' ? 'required' : 'elective'
 }
-function badgeClass(course) {
-  return typeOf(course) === 'required' ? 'px-badge--required' : 'px-badge--elective'
+// 科目区分の表示（例：「選択 A・Ⅰ・1d」「必修」）．値のない区分は省く
+function categoryText(course) {
+  const rest = [course.科目区分2, course.科目区分3, course.科目区分4].filter(Boolean).join('・')
+  return rest ? `${course.科目区分1} ${rest}` : course.科目区分1
 }
 // マスに入りきらない科目名もあるので，マウスを乗せると全体が見えるようにする
 function detailText(course) {
-  const categories = [course.科目区分1, course.科目区分2, course.科目区分3, course.科目区分4]
-    .filter(Boolean)
-    .join('・')
-  return `${course.科目名}（${categories}，${course.単位}単位）`
-}
-function intensiveOf(kind) {
-  return intensiveCourses.value.filter((c) => c.開講曜日.includes(kind))
+  return `${course.科目名}（${categoryText(course)}，${course.単位}単位）`
 }
 function courseKey(course) {
   return `${course.科目コード ?? '-'}-${course.クラス ?? '-'}-${course.科目名}`
@@ -124,22 +117,19 @@ function courseKey(course) {
 // データベースにない科目は科目コードを持たないので，科目名を渡す（仕様書6章 removeCourse）
 function remove(course) {
   const code =
-    course.科目コード === undefined
+    course.科目コード == null
       ? course.科目名
       : { 科目コード: course.科目コード, クラス: course.クラス ?? null }
   store.removeCourse(term.value, code)
 }
 
-// 開いているダイアログ（SlotDialog / ManualCourseForm は選んだコマの情報を受け取る）
-const slotTarget = ref(null) // { day, period }（集中・インターネットの場合 period は null）
-const manualTarget = ref(null) // { day, period }（集中・インターネット欄から開くとき day は null）
+// 開いているダイアログ
+// 「集中・インターネット」欄から開くときは，SlotDialog の day と period を null にする
+const slotTarget = ref(null) // { day, period }
 const showNextTerm = ref(false)
 
-function openSlot(day, period = null) {
+function openSlot(day, period) {
   slotTarget.value = { day, period }
-}
-function openManual() {
-  manualTarget.value = { day: null, period: null }
 }
 </script>
 
@@ -164,8 +154,10 @@ function openManual() {
       </div>
 
       <p v-if="credits" class="timetable-credits">
-        登録単位数 {{ credits.registered }}／{{ credits.cap }}
-        <span v-if="credits.short" class="timetable-warn"> ※ 最低{{ termMin }}単位に満たない </span>
+        登録単位数 {{ credits.登録単位数 }}／{{ credits.上限 }}
+        <span v-if="credits.登録不足" class="timetable-warn">
+          ※ 最低{{ termMin }}単位に満たない
+        </span>
       </p>
 
       <button
@@ -219,11 +211,12 @@ function openManual() {
           :style="gridPlace(cell.day, cell.start, cell.span)"
           :title="detailText(cell.course)"
         >
-          <span class="timetable-course-name">{{ cell.course.科目名 }}</span>
+          <span class="timetable-course-category">{{ categoryText(cell.course) }}</span>
+          <div class="timetable-course-body">
+            <span class="timetable-course-name">{{ cell.course.科目名 }}</span>
+          </div>
           <span class="timetable-course-meta">
-            <span class="px-badge" :class="badgeClass(cell.course)">
-              {{ cell.course.科目区分1 }} {{ cell.course.単位 }}単位
-            </span>
+            <span>{{ cell.course.単位 }}単位</span>
             <button
               type="button"
               class="px-btn px-btn--ghost timetable-remove"
@@ -238,47 +231,38 @@ function openManual() {
     </div>
 
     <div class="timetable-intensive">
-      <div class="timetable-intensive-head">
-        <h3 class="timetable-subtitle">集中・インターネット</h3>
-        <button type="button" class="px-btn px-btn--sm px-btn--ghost" @click="openManual">
-          データベースにない科目を登録
-        </button>
-      </div>
-      <!-- 科目が増えたときは，この中だけをスクロールする -->
-      <div class="timetable-intensive-list">
-        <div v-for="kind in INTENSIVE_KINDS" :key="kind" class="timetable-intensive-row">
-          <span class="px-badge">{{ kind }}</span>
-          <button
-            type="button"
-            class="px-btn px-btn--sm px-btn--mint"
-            :aria-label="`${kind}の科目を追加`"
-            @click="openSlot(kind)"
-          >
-            ＋ 追加
-          </button>
-          <div
-            v-for="course in intensiveOf(kind)"
-            :key="courseKey(course)"
-            class="timetable-course timetable-course--inline"
-            :data-type="typeOf(course)"
-            :title="detailText(course)"
-          >
-            <span>{{ course.科目名 }}</span>
-            <span class="timetable-course-meta">
-              <span class="px-badge" :class="badgeClass(course)">
-                {{ course.科目区分1 }} {{ course.単位 }}単位
-              </span>
-              <button
-                type="button"
-                class="px-btn px-btn--ghost timetable-remove"
-                :aria-label="`${course.科目名}を削除`"
-                @click="remove(course)"
-              >
-                ×
-              </button>
-            </span>
-          </div>
+      <h3 class="timetable-subtitle">集中・<br />インターネット</h3>
+      <!-- 欄を押すと科目一覧を開く（キーボードでは「＋」のボタンで開く）．科目が増えたときはこの中だけをスクロールする -->
+      <div class="timetable-intensive-box" @click="openSlot(null, null)">
+        <div
+          v-for="course in intensiveCourses"
+          :key="courseKey(course)"
+          class="timetable-course timetable-course--inline"
+          :data-type="typeOf(course)"
+          :title="detailText(course)"
+          @click.stop
+        >
+          <span class="timetable-course-category">{{ categoryText(course) }}</span>
+          <span>{{ course.科目名 }}</span>
+          <span class="timetable-course-meta">
+            <span>{{ course.単位 }}単位</span>
+            <button
+              type="button"
+              class="px-btn px-btn--ghost timetable-remove"
+              :aria-label="`${course.科目名}を削除`"
+              @click="remove(course)"
+            >
+              ×
+            </button>
+          </span>
         </div>
+        <button
+          type="button"
+          class="timetable-intensive-add"
+          aria-label="集中・インターネットの科目を追加"
+        >
+          ＋
+        </button>
       </div>
     </div>
 
@@ -288,13 +272,6 @@ function openManual() {
       :day="slotTarget.day"
       :period="slotTarget.period"
       @close="slotTarget = null"
-    />
-    <ManualCourseForm
-      v-if="manualTarget"
-      :term="term"
-      :day="manualTarget.day"
-      :period="manualTarget.period"
-      @close="manualTarget = null"
     />
     <NextTermDialog v-if="showNextTerm" @close="showNextTerm = false" />
   </section>
@@ -380,69 +357,87 @@ function openManual() {
 .timetable-course {
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
   min-height: 0;
   margin: 2px;
-  padding: 2px var(--sp-1);
+  padding: 0 2px 1px;
   font-size: var(--fs-sm);
-  line-height: 1.2;
+  line-height: 15px;
   background: var(--course-elective-bg);
   box-shadow: var(--pixel-border);
   overflow-wrap: anywhere;
-  container-type: size; /* 下の @container で，マスの高さに応じて科目名の行数を変える */
+  container-type: size; /* マスの高さで科目区分を折り返すかを決める */
 }
 .timetable-course[data-type='required'] {
   background: var(--course-required-bg);
 }
-/* 科目名は入る行数まで表示し，入りきらないときだけ「…」で省略する
-   （必要な高さ：1行約17px × 行数 + 下のバッジの段20px） */
+/* マスの中は，上から科目区分，科目名，単位（と削除ボタン） */
+.timetable-course-category {
+  overflow: hidden;
+  font-size: var(--fs-xs);
+  line-height: 12px;
+  color: var(--color-text-sub);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+/* マスが高ければ，長い科目区分は折り返して全部表示する */
+@container (min-height: 54px) {
+  .timetable-course-category {
+    white-space: normal;
+  }
+}
+/* 科目名は残りの高さに入る行数（1行15px）まで表示し，入りきらないときだけ「…」で省略する */
+.timetable-course-body {
+  flex: 1;
+  min-height: 15px;
+  container-type: size;
+}
 .timetable-course-name {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 1;
   overflow: hidden;
 }
-@container (min-height: 54px) {
+@container (min-height: 30px) {
   .timetable-course-name {
     -webkit-line-clamp: 2;
   }
 }
-@container (min-height: 71px) {
+@container (min-height: 45px) {
   .timetable-course-name {
     -webkit-line-clamp: 3;
   }
 }
-@container (min-height: 88px) {
+@container (min-height: 60px) {
   .timetable-course-name {
     -webkit-line-clamp: 4;
   }
 }
-@container (min-height: 104px) {
+@container (min-height: 75px) {
   .timetable-course-name {
     -webkit-line-clamp: 5;
   }
 }
-@container (min-height: 121px) {
+@container (min-height: 90px) {
   .timetable-course-name {
     -webkit-line-clamp: 6;
   }
 }
-@container (min-height: 138px) {
+@container (min-height: 105px) {
   .timetable-course-name {
     -webkit-line-clamp: 7;
   }
 }
-@container (min-height: 155px) {
+@container (min-height: 120px) {
   .timetable-course-name {
     -webkit-line-clamp: 8;
   }
 }
-@container (min-height: 188px) {
+@container (min-height: 150px) {
   .timetable-course-name {
     -webkit-line-clamp: 10;
   }
 }
-@container (min-height: 222px) {
+@container (min-height: 180px) {
   .timetable-course-name {
     -webkit-line-clamp: 12;
   }
@@ -452,58 +447,72 @@ function openManual() {
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-1);
-}
-.timetable-course-meta .px-badge {
-  margin: 2px;
-  padding: 0 2px;
-  line-height: 16px;
-  white-space: nowrap;
+  font-size: var(--fs-xs);
 }
 .timetable-remove {
   flex: none;
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 15px;
   margin: 0 2px 0 0;
   padding: 0;
   font-size: var(--fs-sm);
+  line-height: 13px;
 }
 
 .timetable-intensive {
+  display: flex;
+  align-items: stretch;
+  gap: var(--sp-2);
   margin-top: var(--sp-2);
 }
-.timetable-intensive-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-2);
-}
 .timetable-subtitle {
+  align-self: center;
   margin: 0;
-  font-size: var(--fs-md);
+  font-size: var(--fs-xs);
+  text-align: right;
   color: var(--color-text-sub);
 }
-.timetable-intensive-list {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: start;
-  gap: var(--sp-2);
-  max-height: 76px;
-  overflow-y: auto;
-  padding: var(--px);
-}
-.timetable-intensive-row {
+/* 空きコマと同じ見た目の欄に，登録した科目を並べる */
+.timetable-intensive-box {
   display: flex;
+  flex: 1;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--sp-1);
+  gap: var(--sp-2);
+  min-width: 0;
+  min-height: 48px;
+  max-height: 84px;
+  overflow-y: auto;
+  padding: var(--px);
+  border: 2px dashed var(--purple-300);
+  cursor: pointer;
+}
+.timetable-intensive-box:hover,
+.timetable-intensive-box:focus-within {
+  background: var(--purple-100);
+  border-color: var(--purple-500);
 }
 .timetable-course--inline {
   flex-direction: row;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--sp-1);
+  column-gap: var(--sp-2);
+  margin: 2px;
+  padding: 2px var(--sp-1);
+  cursor: default;
   container-type: normal;
+}
+.timetable-intensive-add {
+  flex: 1;
+  align-self: stretch;
+  min-width: 48px;
+  padding: 0;
+  font-family: inherit;
+  font-size: var(--fs-lg);
+  color: var(--purple-400);
+  background: none;
+  border: none;
+  cursor: pointer;
 }
 
 /* 幅が狭いとき（App.vue が縦積みになる幅）は，高さを固定せずページ全体でスクロールする */
@@ -515,8 +524,7 @@ function openManual() {
     grid-template-rows: 22px repeat(7, 72px);
     height: auto;
   }
-  .timetable-intensive-list {
-    grid-template-columns: minmax(0, 1fr);
+  .timetable-intensive-box {
     max-height: none;
   }
 }
