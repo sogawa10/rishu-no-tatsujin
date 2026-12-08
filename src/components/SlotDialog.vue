@@ -49,14 +49,27 @@ function displayName(course) {
   return course.クラス == null ? course.科目名 : `${course.科目名}（クラス${course.クラス}）`
 }
 
-// 登録できるかどうかは addCourse が確かめる
+// 登録できなかったときに表示する文
+const error = ref(null)
+
+// 登録できるかどうかは addCourse が確かめ，結果（「できる」「上限超過」など）を返す．
+// 「できる」以外のときは，閉じずに理由を表示する
 function add(course) {
-  store.addCourse(props.term, { 科目コード: course.科目コード, クラス: course.クラス })
-  emit('close')
+  const result = store.addCourse(props.term, {
+    科目コード: course.科目コード,
+    クラス: course.クラス,
+  })
+  if (result === 'できる') emit('close')
+  else error.value = `${displayName(course)}は登録できません：${result}`
 }
 
 // データベースにない科目の入力欄を表示しているか
 const showManual = ref(false)
+
+function openManual() {
+  error.value = null
+  showManual.value = true
+}
 </script>
 
 <template>
@@ -110,12 +123,15 @@ const showManual = ref(false)
         </ul>
       </div>
 
+      <!-- 一覧をスクロールしていても見えるように，下のボタンの上に表示する -->
+      <p v-if="error" class="slot-dialog-error" role="alert">{{ error }}</p>
+
       <div class="slot-dialog-footer">
         <button
           v-if="!showManual"
           type="button"
           class="px-btn px-btn--sm px-btn--ghost"
-          @click="showManual = true"
+          @click="openManual"
         >
           データベースにない科目を登録
         </button>
@@ -183,6 +199,11 @@ const showManual = ref(false)
   flex: none;
 }
 
+.slot-dialog-error {
+  margin: var(--sp-3) 0 0;
+  font-size: var(--fs-sm);
+  color: var(--red-dark);
+}
 .slot-dialog-footer {
   display: flex;
   flex-wrap: wrap;
