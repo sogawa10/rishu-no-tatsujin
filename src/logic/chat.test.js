@@ -208,8 +208,7 @@ test('getCourseInfoは概要の原文と改行を維持し，基本情報と評�
     ...key(104, 2),
     概要: '  1行目\n\n2行目  ',
     開講期間: '秋',
-    開講曜日: Object.freeze(['水']),
-    開講講時: Object.freeze([2, 3]),
+    開講コマ: Object.freeze([Object.freeze(['水', Object.freeze([2, 3])])]),
     単位: 2,
     科目区分1: '選択',
     科目区分2: 'A',
@@ -228,8 +227,7 @@ test('getCourseInfoは概要の原文と改行を維持し，基本情報と評�
     概要: registeredCourse.概要,
     基本情報: {
       開講期間: '秋',
-      開講曜日: ['水'],
-      開講講時: [2, 3],
+      開講コマ: [['水', [2, 3]]],
       単位: 2,
       科目区分: ['選択', 'A', 'Ⅰ', '2'],
       授業形態: '面接',
@@ -250,8 +248,7 @@ test('getCourseInfoはnullや空配列を持つ科目も返せる', () => {
     {
       ...key(104, 2),
       概要: null,
-      開講曜日: [],
-      開講講時: null,
+      開講コマ: [],
       科目区分1: '選択',
       科目区分2: null,
       成績評価基準: null,
@@ -263,8 +260,7 @@ test('getCourseInfoはnullや空配列を持つ科目も返せる', () => {
     概要: null,
     基本情報: {
       開講期間: null,
-      開講曜日: [],
-      開講講時: null,
+      開講コマ: [],
       単位: null,
       科目区分: ['選択'],
       授業形態: null,
@@ -388,7 +384,7 @@ test('実DBの情報工学専攻で概要・評価基準と得点分布を確認
   const original = catalog.find((row) => row.科目コード === identifier.科目コード)
   const info = getCourseInfo(catalog, identifier)
   assert.equal(info.概要, original.概要)
-  assert.deepEqual(info.基本情報.開講講時, [3])
+  assert.deepEqual(info.基本情報.開講コマ, [['水', [3]]])
   const grade = getGradeInfo(catalog, {}, '大学院', identifier)
   assert.equal(grade.登録者数, 25)
   assert.deepEqual(grade.得点分布[0], { 評価: 'A+', 割合: 28 })
@@ -550,8 +546,10 @@ test('answerChatは授業概要の原文と基本情報・成績評価基準・�
   const original = {
     ...course('画像処理', 101),
     概要: '1行目\n\n2行目',
-    開講曜日: ['火', '木'],
-    開講講時: [1, 2],
+    開講コマ: [
+      ['火', [1, 2]],
+      ['木', [3]],
+    ],
     成績評価基準: [{ item: '演習', weight: null, note: null }],
     テキスト: ['教科書A', '教科書B'],
   }
@@ -563,10 +561,9 @@ test('answerChatは授業概要の原文と基本情報・成績評価基準・�
     actual.表.map(({ 表題 }) => 表題),
     ['基本情報', '成績評価基準'],
   )
-  assert.deepEqual(actual.表[0].行.slice(0, 3), [
+  assert.deepEqual(actual.表[0].行.slice(0, 2), [
     ['開講期間', '－'],
-    ['開講曜日', '火・木'],
-    ['開講講時', '1・2'],
+    ['開講コマ', '火1・2，木3'],
   ])
   assert.deepEqual(actual.表[1].行, [['演習', '－', '']])
   assert.deepEqual(getCourseContentMock.mock.calls.at(-1).arguments, [catalog, key(101)])
@@ -729,9 +726,7 @@ test('推薦に履修状況を渡し，修得済みの科目を除外する', ()
 })
 
 test('時間割作成を時間割確認より優先し，plannerの入力と出力を渡す', () => {
-  const catalog = [
-    { ...course('実験演習', 101, 2), 開講期間: '春', 開講曜日: ['火'], 開講講時: [2, 3] },
-  ]
+  const catalog = [{ ...course('実験演習', 101, 2), 開講期間: '春', 開講コマ: [['火', [2, 3]]] }]
   const config = {}
   const records = Object.freeze([{ ...key(102), 学期: '秋', 修得状況: '履修中' }])
   const manual = Object.freeze([{ 科目名: '手入力科目', 修得状況: '修得' }])
@@ -756,7 +751,7 @@ test('時間割作成を時間割確認より優先し，plannerの入力と出�
     ['不足単位表', '追加候補'],
   )
   assert.deepEqual(result.表[0].行, [['合計', 128, 90, 38]])
-  assert.deepEqual(result.表[1].行, [['実験演習（クラス2）', '春', '火', '2・3']])
+  assert.deepEqual(result.表[1].行, [['実験演習（クラス2）', '春', '火2・3']])
   assert.deepEqual(planTimetableMock.mock.calls.at(-1).arguments, [
     catalog,
     config,
@@ -779,7 +774,7 @@ test('時間割作成を時間割確認より優先し，plannerの入力と出�
 test('時間割確認を推薦より優先し，見込みと代替案を整形する', () => {
   const catalog = [
     course('基礎演習', 101),
-    { ...course('応用演習', 102, 2), 開講期間: '秋', 開講曜日: ['集中'], 開講講時: null },
+    { ...course('応用演習', 102, 2), 開講期間: '秋', 開講コマ: [['集中', null]] },
   ]
   const config = {}
   const records = Object.freeze([])
@@ -810,7 +805,7 @@ test('時間割確認を推薦より優先し，見込みと代替案を整形�
     ['不足単位表', '追加候補', '代替案'],
   )
   assert.deepEqual(result.表[0].行[1], ['選択', '－', 20, 0])
-  assert.deepEqual(result.表[1].行, [['応用演習（クラス2）', '秋', '集中', '－']])
+  assert.deepEqual(result.表[1].行, [['応用演習（クラス2）', '秋', '集中']])
   assert.deepEqual(result.表[2].行, [['基礎演習', '応用演習（クラス2）']])
   assert.deepEqual(checkTimetableMock.mock.calls.at(-1).arguments, [
     catalog,

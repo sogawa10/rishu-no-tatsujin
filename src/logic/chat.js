@@ -140,8 +140,7 @@ export function getCourseInfo(database, courseKey) {
     概要: course.概要 ?? null,
     基本情報: {
       開講期間: course.開講期間 ?? null,
-      開講曜日: course.開講曜日?.slice() ?? null,
-      開講講時: course.開講講時?.slice() ?? null,
+      開講コマ: course.開講コマ?.map(([day, periods]) => [day, periods?.slice() ?? null]) ?? null,
       単位: course.単位 ?? null,
       科目区分: [course.科目区分1, course.科目区分2, course.科目区分3, course.科目区分4].filter(
         (category) => category != null,
@@ -298,6 +297,12 @@ function displayValue(value) {
   return Array.isArray(value) ? value.join('・') || '－' : (value ?? '－')
 }
 
+// 開講コマ（[[月, [1, 2]], [水, [4]]]）を「月1・2，水4」の形にする．集中・インターネットは曜日だけ
+function displaySlots(slots) {
+  if (!slots?.length) return '－'
+  return slots.map(([day, periods]) => (periods ? `${day}${periods.join('・')}` : day)).join('，')
+}
+
 function gradingCriteriaTable(criteria) {
   return {
     表題: '成績評価基準',
@@ -345,7 +350,10 @@ function formatCourseAnswer(database, config, program, course, showGrades) {
   const basic = {
     表題: '基本情報',
     列: ['項目', '内容'],
-    行: Object.entries(info.基本情報).map(([item, value]) => [item, displayValue(value)]),
+    行: Object.entries(info.基本情報).map(([item, value]) => [
+      item,
+      item === '開講コマ' ? displaySlots(value) : displayValue(value),
+    ]),
   }
   return chatReply(text.join('\n\n'), [basic, criteria])
 }
@@ -371,14 +379,13 @@ function formatTimetableAnswer(database, result, checking) {
     },
     {
       表題: '追加候補',
-      列: ['科目名', '開講期間', '開講曜日', '開講講時'],
+      列: ['科目名', '開講期間', '開講コマ'],
       行: 追加候補の科目コードの一覧.map((courseKey) => {
         const course = getCourseContent(database, courseKey)
         return [
           courseDisplayName(course?.科目名 ?? String(courseKey.科目コード), courseKey.クラス),
           displayValue(course?.開講期間),
-          displayValue(course?.開講曜日),
-          displayValue(course?.開講講時),
+          displaySlots(course?.開講コマ),
         ]
       }),
     },
