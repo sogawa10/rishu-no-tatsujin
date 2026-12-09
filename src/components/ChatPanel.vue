@@ -2,12 +2,13 @@
 // 履修相談チャットエリア（仕様書 2章・機能1～5）
 // store の messages（会話の履歴）を表示し，入力文を store の sendMessage に渡す
 //
-// messages の1件の形（store の実装と合わせる）
-//   送信者：'ユーザー' または 'システム'
-//   文    ：string または null
-//   表    ：[{ 表題, 列, 行 }]（answerChat の出力の「表」と同じ形．ないときは空の配列）
-//   入力欄：{ 科目名, 学年, 学期 } または null
-//          registerPastCourses で見つからなかった科目の入力欄（ManualCourseForm）に渡す値
+// messages の1件の形（仕様書 6章 store のデータ）
+//   { 送信者, 内容: { 文, 表, 入力欄 } }
+//   送信者     ：'ユーザー' または 'システム'
+//   内容.文    ：string または null
+//   内容.表    ：[{ 表題, 列, 行 }]（answerChat の出力の「表」と同じ形．ないときは空の配列）
+//   内容.入力欄：{ 科目名, 学年, 学期 } または null
+//               registerPastCourses で見つからなかった科目の入力欄（ManualCourseForm）に渡す値
 import { computed, nextTick, ref, watch } from 'vue'
 import { useStore } from '../store'
 import ManualCourseForm from './ManualCourseForm.vue'
@@ -67,13 +68,13 @@ watch(
           class="px-bubble"
           :class="{
             'px-bubble--me': message.送信者 === 'ユーザー',
-            'chat-panel-bubble--wide': message.表?.length || message.入力欄,
+            'chat-panel-bubble--wide': message.内容?.表?.length || message.内容?.入力欄,
           }"
         >
-          <p v-if="message.文" class="chat-panel-text">{{ message.文 }}</p>
+          <p v-if="message.内容?.文" class="chat-panel-text">{{ message.内容.文 }}</p>
 
           <!-- 表（不足単位表，得点分布など）．横に長いときは，表だけを横にスクロールする -->
-          <div v-for="(table, j) in message.表 ?? []" :key="j" class="chat-panel-table-wrap">
+          <div v-for="(table, j) in message.内容?.表 ?? []" :key="j" class="chat-panel-table-wrap">
             <table class="chat-panel-table">
               <caption v-if="table.表題">
                 【{{
@@ -98,10 +99,10 @@ watch(
 
           <!-- データベースにない科目の入力欄（過去に修得した科目として登録する） -->
           <ManualCourseForm
-            v-if="message.入力欄"
-            :name="message.入力欄.科目名"
-            :grade="message.入力欄.学年"
-            :term="message.入力欄.学期"
+            v-if="message.内容?.入力欄"
+            :name="message.内容.入力欄.科目名"
+            :grade="message.内容.入力欄.学年"
+            :term="message.内容.入力欄.学期"
           />
         </div>
       </div>
