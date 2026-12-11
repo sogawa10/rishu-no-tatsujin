@@ -1,4 +1,4 @@
-import yaml from 'js-yaml'
+import { load } from 'js-yaml'
 
 // src/data の科目データベース(JSON)と, src/config の設定ファイル(YAML)を, Vite のビルド時に読み込む.
 // ブラウザ上のみで動作するため, ファイルの読み込み(fs)は使わない. このファイルは src/logic/ に置く.
@@ -53,7 +53,7 @@ function getCourseConfig(name) {
   if (file === undefined) {
     throw new Error(`設定ファイルが見つかりません: config/${name}.yaml`)
   }
-  return yaml.load(file)
+  return load(file)
 }
 
 function getCourseData(name) {
@@ -79,16 +79,6 @@ export function toCodeObject(code) {
     return { 科目コード: code['科目コード'], クラス: code['クラス'] ?? null }
   }
   return { 科目コード: code, クラス: null }
-}
-
-/**
- * 科目(データベースの1件, または履修状況の1件)の科目コードを返す.
- * クラスがない科目は科目コード(数値), クラスがある科目は科目コードとクラスの組 { 科目コード, クラス }.
- * 6章の「科目コード」は, クラスがある科目ではこの組を指す.
- */
-export function getCourseCode(course) {
-  const { 科目コード, クラス } = toCodeObject(course)
-  return クラス === null ? 科目コード : { 科目コード, クラス }
 }
 
 /**
@@ -135,7 +125,7 @@ function matchesAttribute(course, key, expected) {
 
 /**
  * 入力した属性すべてに一致する科目をデータベースから検索し, 科目コードの一覧を返す.
- * 科目コードは, クラスがない科目は科目コード, クラスがある科目は { 科目コード, クラス }.
+ * 科目コードは, 常に { 科目コード, クラス } の組で返す(クラスがない科目は クラス: null).
  * 入力しなかった属性(undefined / null)は検索の条件に含めない. 属性は1つ以上入力する.
  * 属性は, データベースの属性名(科目名, クラス, 配当年次, 単位, 科目区分1〜4, 備考, 授業形態,
  * 開講期間, 開講コマ, 担当者など)をキーにしたオブジェクトで渡す. 科目コードは指定できない.
@@ -160,7 +150,7 @@ export function findCourses(database, attributes = {}) {
     .filter((course) =>
       conditions.every(([key, expected]) => matchesAttribute(course, key, expected)),
     )
-    .map(getCourseCode)
+    .map(toCodeObject)
 }
 
 /**
@@ -184,8 +174,8 @@ export function getCourseContent(database, code, attributes = null) {
 /**
  * 修得済みの科目を返す.
  * records: 履修状況. manualCourses: データベースにない科目.
- * 戻り値: { 修得済み科目コード: 修得済み科目コードの一覧({ 科目コード, クラス } の配列. クラスがない科目は クラス: null),
- *          修得済みのデータベースにない科目: 修得済みのデータベースにない科目の一覧 }
+ * 戻り値: { 修得済み科目コードの一覧({ 科目コード, クラス } の配列. クラスがない科目は クラス: null),
+ *          修得済みのデータベースにない科目の一覧 }
  * 修得状況が「修得」のものだけを返し, 落単と履修中は含めない.
  * クラスまで区別する(クラス2を修得しても, 同じ科目コードのクラス3は修得済みにしない).
  */
@@ -202,8 +192,8 @@ export function getEarnedCourses(records, manualCourses) {
   }
   const earnedManual = manualCourses.filter((course) => course['修得状況'] === '修得')
   return {
-    修得済み科目コード: earnedCodes,
-    修得済みのデータベースにない科目: earnedManual,
+    修得済み科目コードの一覧: earnedCodes,
+    修得済みのデータベースにない科目の一覧: earnedManual,
   }
 }
 
