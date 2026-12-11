@@ -2,7 +2,6 @@ import {
   findCourses,
   getCourseContent,
   getEarnedCourses,
-  getCourseCode,
   toCodeObject,
   isSameCourse,
   getLabel,
@@ -56,58 +55,58 @@ function getCourseSlots(course) {
 const slotKey = (slot) => `${slot['開講曜日']}-${slot['開講講時']}`
 
 /**
- * 時間割の科目の一覧を, 開講コマの組ごとの要素にそろえる(週2回以上の科目は, 曜日ごとに別の要素になる).
- * 要素: { 科目コード, クラス, 科目名, 科目区分1〜4, 単位, 開講曜日, 開講講時 }
- * データベースの科目はgetCourseContentで取得する. データベースに見つからない科目があれば null を返す.
- * データベースにない科目は, 入力された値をそのまま用いる(科目コード, クラスはnull).
+ * 時間割の科目の一覧を, 時間割に表示する形の要素にそろえる.
+ * 要素: { 科目コード, クラス, 科目名, 科目区分1〜4, 単位, 開講曜日(配列), 開講講時(配列 or null) }
+ * データベースの科目はgetCourseContentで取得し, 開講コマの組ごとに別の要素にする
+ *   (開講曜日: [曜日], 開講講時: [講時...]. 集中・インターネットの組の開講講時は null).
+ * データベースにない科目は, 入力された開講曜日・開講講時をそのまま用いる(科目コード, クラスはnull).
+ * 履修状況の科目がデータベースに見つからない場合は, その科目だけ飛ばす.
  */
 function getEntries(database, records, manualCourses) {
   const entries = []
-  const addEntries = (base, course) => {
-    const pairs = getSlotPairs(course)
-    if (pairs.length === 0) {
-      entries.push({ ...base, 開講曜日: null, 開講講時: null })
-      return
-    }
-    for (const [day, periods] of pairs) {
-      entries.push({ ...base, 開講曜日: day, 開講講時: periods ?? null })
-    }
-  }
-
   for (const record of records) {
     const content = getCourseContent(database, record, COURSE_ATTRIBUTES)
     if (content === null) {
-      return null
+      continue
     }
-    addEntries(
-      {
-        ...toCodeObject(record),
-        科目名: content['科目名'],
-        科目区分1: content['科目区分1'],
-        科目区分2: content['科目区分2'],
-        科目区分3: content['科目区分3'],
-        科目区分4: content['科目区分4'],
-        単位: content['単位'],
-      },
-      content,
-    )
+    const base = {
+      ...toCodeObject(record),
+      科目名: content['科目名'],
+      科目区分1: content['科目区分1'],
+      科目区分2: content['科目区分2'],
+      科目区分3: content['科目区分3'],
+      科目区分4: content['科目区分4'],
+      単位: content['単位'],
+    }
+    const pairs = getSlotPairs(content)
+    if (pairs.length === 0) {
+      entries.push({ ...base, 開講曜日: null, 開講講時: null })
+    }
+    for (const [day, periods] of pairs) {
+      entries.push({ ...base, 開講曜日: [day], 開講講時: periods ?? null })
+    }
   }
   for (const manual of manualCourses) {
-    addEntries(
-      {
-        科目コード: null,
-        クラス: null,
-        科目名: manual['科目名'],
-        科目区分1: manual['科目区分1'] ?? null,
-        科目区分2: manual['科目区分2'] ?? null,
-        科目区分3: manual['科目区分3'] ?? null,
-        科目区分4: manual['科目区分4'] ?? null,
-        単位: manual['単位'],
-      },
-      manual,
-    )
+    entries.push({
+      科目コード: null,
+      クラス: null,
+      科目名: manual['科目名'],
+      科目区分1: manual['科目区分1'] ?? null,
+      科目区分2: manual['科目区分2'] ?? null,
+      科目区分3: manual['科目区分3'] ?? null,
+      科目区分4: manual['科目区分4'] ?? null,
+      単位: manual['単位'],
+      開講曜日: manual['開講曜日'] ?? null,
+      開講講時: manual['開講講時'] ?? null,
+    })
   }
   return entries
+}
+
+// 要素の使うコマ({ 開講曜日, 開講講時 })の一覧. 開講曜日は配列で, 曜日ごとに同じ講時を使う.
+function getEntrySlots(entry) {
+  const days = Array.isArray(entry['開講曜日']) ? entry['開講曜日'] : []
+  return days.flatMap((day) => getSlots(day, entry['開講講時']))
 }
 
 /**
@@ -118,19 +117,19 @@ function getEntries(database, records, manualCourses) {
  *   集中・インターネットの科目: 「集中・インターネット」欄の科目の一覧(同じ形)
  * }
  * 一覧の要素は { 科目コード, クラス, 科目名, 科目区分1〜4, 単位, 開講曜日, 開講講時 }.
- * 週2回以上の科目は, 曜日ごとに別の要素にする.
+ * 開講曜日は配列(例: ["月"]), 開講講時は配列(集中・インターネットは null).
+ * データベースの週2回以上の科目は, 開講コマの組ごとに別の要素にする.
+ * データベースにない科目は, 入力された開講曜日・開講講時をそのまま用いる.
  * 必修と選択の色分けは, 科目区分1をもとに呼び出し側で行う.
- * 履修状況にデータベースに見つからない科目がある場合は null を返す.
+ * 履修状況にデータベースに見つからない科目がある場合は, その科目だけ飛ばして残りを返す.
  */
 export function getTermCourses(database, records, manualCourses) {
   const entries = getEntries(database, records, manualCourses)
-  if (entries === null) {
-    return null
-  }
   const slotCourses = []
   const intensiveCourses = []
   for (const entry of entries) {
-    ;(WEEKDAYS.includes(entry['開講曜日']) ? slotCourses : intensiveCourses).push(entry)
+    const days = Array.isArray(entry['開講曜日']) ? entry['開講曜日'] : []
+    ;(days.some((day) => WEEKDAYS.includes(day)) ? slotCourses : intensiveCourses).push(entry)
   }
   return {
     コマの科目: slotCourses,
@@ -143,16 +142,13 @@ export function getTermCourses(database, records, manualCourses) {
  * records: 履修状況(指定した学期の時間割). manualCourses: データベースにない科目(指定した学期の時間割).
  * 戻り値: [{ 開講曜日, 開講講時 }]
  * 集中・インターネットの科目はコマを占有しない.
- * 履修状況にデータベースに見つからない科目がある場合は null を返す.
+ * 履修状況にデータベースに見つからない科目がある場合は, その科目だけ飛ばして残りで求める.
  */
 export function getFreeSlots(database, records, manualCourses) {
   const entries = getEntries(database, records, manualCourses)
-  if (entries === null) {
-    return null
-  }
   const occupied = new Set()
   for (const entry of entries) {
-    for (const slot of getSlots(entry['開講曜日'], entry['開講講時'])) {
+    for (const slot of getEntrySlots(entry)) {
       occupied.add(slotKey(slot))
     }
   }
@@ -197,10 +193,10 @@ export function getSlotCourses(database, config, program, term, day, period, rec
     codes = findCourses(database, { 開講期間: term, 開講コマ: [day, period ?? null] })
   }
 
-  const earnedCodes = getEarnedCourses(records, [])['修得済み科目コード']
+  const earnedCodes = getEarnedCourses(records, [])['修得済み科目コードの一覧']
   const registeredCodes = records
     .filter((record) => record['修得状況'] === '履修中')
-    .map(getCourseCode)
+    .map(toCodeObject)
   const excluded = [...earnedCodes, ...registeredCodes]
 
   return codes
@@ -232,9 +228,10 @@ export function getSlotCourses(database, config, program, term, day, period, rec
 /**
  * 科目を指定した学期の時間割に登録できるかを返す(登録の可否).
  * 返す値: "できる" / "変更できない学期" / "修得済み" / "登録済み" / "同じコマに登録済み" / "上限超過"
- * 登録する科目, または履修状況の科目がデータベースに見つからない場合は null を返す.
+ * 登録する科目がデータベースに見つからない場合は null を返す.
+ * 履修状況の科目がデータベースに見つからない場合は, その科目だけ飛ばして判定する.
  * records: 履修状況(すべて). manualCourses: データベースにない科目(すべて).
- * course: データベースの科目は科目コード(クラスがある科目は { 科目コード, クラス }).
+ * course: データベースの科目は科目コード { 科目コード, クラス } (クラスがない科目は クラス: null).
  *         データベースにない科目は, その科目の内容(科目名, 単位, 科目区分1〜4, 開講曜日, 開講講時,
  *         あれば学年・学期).
  */
@@ -271,7 +268,7 @@ export function canAddCourse(
       return '登録済み'
     }
   } else {
-    const earnedCodes = getEarnedCourses(records, manualCourses)['修得済み科目コード']
+    const earnedCodes = getEarnedCourses(records, manualCourses)['修得済み科目コードの一覧']
     if (earnedCodes.some((code) => isSameCourse(code, course))) {
       return '修得済み'
     }
@@ -294,12 +291,9 @@ export function canAddCourse(
     const termRecords = records.filter((r) => r['学年'] === currentYear && r['学期'] === term)
     const termManual = manualCourses.filter((m) => m['学年'] === currentYear && m['学期'] === term)
     const termEntries = getEntries(database, termRecords, termManual)
-    if (termEntries === null) {
-      return null
-    }
     const occupied = new Set()
     for (const entry of termEntries) {
-      for (const slot of getSlots(entry['開講曜日'], entry['開講講時'])) {
+      for (const slot of getEntrySlots(entry)) {
         occupied.add(slotKey(slot))
       }
     }
@@ -341,5 +335,5 @@ export function canAddCourse(
   }
 
   // 5. いずれにも当てはまらなければ登録できる
-  return '可'
+  return 'できる'
 }
