@@ -184,7 +184,7 @@ export function getCourseContent(database, code, attributes = null) {
 /**
  * 修得済みの科目を返す.
  * records: 履修状況. manualCourses: データベースにない科目.
- * 戻り値: { 修得済み科目コード: 修得済み科目コードの一覧(クラスがある科目は { 科目コード, クラス }),
+ * 戻り値: { 修得済み科目コード: 修得済み科目コードの一覧({ 科目コード, クラス } の配列. クラスがない科目は クラス: null),
  *          修得済みのデータベースにない科目: 修得済みのデータベースにない科目の一覧 }
  * 修得状況が「修得」のものだけを返し, 落単と履修中は含めない.
  * クラスまで区別する(クラス2を修得しても, 同じ科目コードのクラス3は修得済みにしない).
@@ -195,7 +195,7 @@ export function getEarnedCourses(records, manualCourses) {
     if (record['修得状況'] !== '修得') {
       continue
     }
-    const code = getCourseCode(record)
+    const code = toCodeObject(record)
     if (!earnedCodes.some((c) => isSameCourse(c, code))) {
       earnedCodes.push(code)
     }
