@@ -60,17 +60,20 @@ test('過去の修得科目を登録し、未登録の科目とクラス候補�
   assert.equal(store.records.length, 0)
 
   store.sendMessage('1年春学期\n情報工学概論Ⅰ、未登録演習、卒業論文Ｉ')
+  const [confirmation, unknownCourse, classCandidates] = store.messages.slice(-3)
+  assert.match(confirmation.内容.文, /1年春学期の科目を1件登録しました/u)
+  assert.deepEqual(unknownCourse.内容.入力欄, { 学年: 1, 学期: '春', 科目名: '未登録演習' })
+  assert.match(classCandidates.内容.文, /クラス14/u)
+
   store.sendMessage('1年春学期\n情報工学概論Ⅰ')
   assert.deepEqual(store.records, [{ 学年: 1, 学期: '春', ...course, 修得状況: '修得' }])
   assert.equal(store.addCourse('春', course), '修得済み')
-  const form = store.messages.find((message) => message.内容.入力欄)?.内容.入力欄
-  assert.deepEqual(form, { 学年: 1, 学期: '春', 科目名: '未登録演習' })
-  assert.ok(store.messages.some((message) => message.内容.文?.includes('クラス14')))
 
   const { default: ChatPanel } = await vite.ssrLoadModule('/src/components/ChatPanel.vue')
   const app = createSSRApp(ChatPanel).use(pinia)
   const html = await renderToString(app)
   assert.match(html, /過去に修得した科目を/u)
+  assert.match(html, /1年春学期の科目を1件登録しました/u)
   assert.match(html, /未登録演習/u)
   assert.match(html, /クラス14/u)
 
@@ -84,6 +87,29 @@ test('過去の修得科目を登録し、未登録の科目とクラス候補�
   assert.equal(store.addManualCourse(unknown), 'できる')
   assert.equal(store.addManualCourse(unknown), '登録済み')
   assert.equal(store.manualCourses[0].修得状況, '修得')
+})
+
+test('過去の科目をすべて特定できた場合も、実際に追加した件数だけ通知する', () => {
+  const store = start()
+  store.sendMessage('1年春学期\n情報工学概論Ⅰ、解析学Ⅰ、情報工学概論Ⅰ')
+
+  assert.equal(store.records.length, 2)
+  assert.deepEqual(store.messages.at(-1), {
+    送信者: 'システム',
+    内容: {
+      文: '1年春学期の科目を2件登録しました．続けて次の学期を送るか，すべて送り終えたら「以上」と送ってください．',
+      表: [],
+      入力欄: null,
+    },
+  })
+
+  const messageCount = store.messages.length
+  store.sendMessage('1年春学期\n情報工学概論Ⅰ、解析学Ⅰ')
+  assert.equal(store.records.length, 2)
+  assert.deepEqual(
+    store.messages.slice(messageCount).map((message) => message.送信者),
+    ['ユーザー'],
+  )
 })
 
 test('「以上」の後は質問への回答を文と表で保存する', () => {

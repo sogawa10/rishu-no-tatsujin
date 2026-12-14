@@ -240,9 +240,20 @@ export const useStore = defineStore('main', {
       }
 
       this.$patch((state) => {
+        const previousCount = state.records.length
         for (const course of found) {
           if (state.records.some((row) => isSameCourse(row, course))) continue
           state.records.push({ 学年: year, 学期: term, ...course, 修得状況: '修得' })
+        }
+
+        const addedCount = state.records.length - previousCount
+        if (addedCount > 0) {
+          state.messages.push(
+            systemMessage(
+              `${year}年${term}学期の科目を${addedCount}件登録しました．` +
+                '続けて次の学期を送るか，すべて送り終えたら「以上」と送ってください．',
+            ),
+          )
         }
 
         for (const name of new Set(notFound)) {
