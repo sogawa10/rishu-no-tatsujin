@@ -1,10 +1,8 @@
 import { defineStore } from 'pinia'
-import { answerChat, parseCourseList } from '../logic/chat.js'
-import { loadData } from '../logic/courseData.js'
+import { answerChat, getCourseListCandidates, parseCourseList } from '../logic/chat.js'
+import { isSameCourse, loadData, toCodeObject } from '../logic/courseData.js'
 import { canAddCourse } from '../logic/timetable.js'
 
-// loadData は { database, config, level, hasCourseYear } を返す。
-// parseCourseList は { year, term, found, notFound } を返す。
 const storageKey = 'rishu-no-tatsujin'
 const subscribedStores = new WeakSet()
 const finalYears = new Map([
@@ -12,7 +10,8 @@ const finalYears = new Map([
   ['情報システムデザイン学科', 4],
   ['情報工学専攻', 2],
 ])
-const courseDays = ['月', '火', '水', '木', '金', '土', '集中', 'インターネット']
+const weekdays = ['月', '火', '水', '木', '金', '土']
+const courseDays = [...weekdays, '集中', 'インターネット']
 
 function isValidYear(program, year) {
   return Number.isInteger(year) && year >= 1 && year <= finalYears.get(program)
@@ -41,16 +40,11 @@ function canEditTerm(meta, year, term) {
   )
 }
 
-// クラスの指定がない科目は科目コードの数値だけでも受け付ける。
 function courseReference(course) {
-  const code = typeof course === 'number' ? course : course?.科目コード
-  const group = course?.クラス ?? null
-  if (!Number.isInteger(code) || (group !== null && !Number.isInteger(group))) return null
-  return { 科目コード: code, クラス: group }
-}
-
-function sameCourse(left, right) {
-  return left.科目コード === right.科目コード && (left.クラス ?? null) === right.クラス
+  const reference = toCodeObject(course)
+  const { 科目コード, クラス } = reference
+  if (!Number.isInteger(科目コード) || (クラス !== null && !Number.isInteger(クラス))) return null
+  return reference
 }
 
 function sameTerm(course, year, term) {
@@ -72,8 +66,8 @@ function pastCoursesPrompt(meta) {
   )
 }
 
-function systemMessage(content) {
-  return { sender: 'system', content }
+function systemMessage(文, 表 = [], 入力欄 = null) {
+  return { 送信者: 'システム', 内容: { 文, 表, 入力欄 } }
 }
 
 function isValidMeta(meta) {
@@ -94,6 +88,30 @@ function isStoredCourse(row, program) {
   )
 }
 
+function isManualCourseDetails(course) {
+  return (
+    typeof course?.科目名 === 'string' &&
+    Boolean(course.科目名.trim()) &&
+    [1, 2].includes(course.単位) &&
+    ['必修', '選択'].includes(course.科目区分1) &&
+    [course.科目区分2, course.科目区分3, course.科目区分4].every(
+      (category) => category == null || typeof category === 'string',
+    )
+  )
+}
+
+function isValidSchedule(days, periods) {
+  if (!Array.isArray(days) || !days.length || !days.every((day) => courseDays.includes(day))) {
+    return false
+  }
+  if (!days.some((day) => weekdays.includes(day))) return periods === null
+  return (
+    Array.isArray(periods) &&
+    periods.length > 0 &&
+    periods.every((period) => Number.isInteger(period) && period >= 1 && period <= 7)
+  )
+}
+
 function readStoredState() {
   try {
     const saved = JSON.parse(globalThis.localStorage?.getItem(storageKey) ?? 'null')
@@ -105,7 +123,13 @@ function readStoredState() {
       !Array.isArray(records) ||
       !records.every((row) => isStoredCourse(row, program) && courseReference(row)) ||
       !Array.isArray(manualCourses) ||
-      !manualCourses.every((row) => isStoredCourse(row, program) && typeof row.科目名 === 'string')
+      !manualCourses.every(
+        (row) =>
+          isStoredCourse(row, program) &&
+          isManualCourseDetails(row) &&
+          ((row.修得状況 !== '履修中' && row.開講曜日 === null && row.開講講時 === null) ||
+            isValidSchedule(row.開講曜日, row.開講講時)),
+      )
     ) {
       return null
     }
@@ -140,22 +164,18 @@ function subscribeToStorage(store) {
   )
 }
 
-function canRegister(store, term, course) {
-  const { database, config, level } = store.courseData
-  const meta = store.meta
-  // 時間割の重複判定には、DBにない科目も必要。
-  return (
-    canAddCourse(
-      database,
-      config,
-      level,
-      store.records,
-      meta.現在の学年,
-      meta.現在の時期,
-      term,
-      course,
-      store.manualCourses,
-    ) === 'できる'
+function registrationResult(store, term, course) {
+  const { データベース, 設定ファイル, 課程 } = store.courseData
+  return canAddCourse(
+    データベース,
+    設定ファイル,
+    課程,
+    store.records,
+    store.manualCourses,
+    store.meta.現在の学年,
+    store.meta.現在の時期,
+    term,
+    course,
   )
 }
 
@@ -186,7 +206,10 @@ export const useStore = defineStore('main', {
     sendMessage(input) {
       if (!this.meta || typeof input !== 'string' || !input.trim()) return
 
-      this.messages.push({ sender: 'user', content: input })
+      this.messages.push({
+        送信者: 'ユーザー',
+        内容: { 文: input, 表: [], 入力欄: null },
+      })
       if (this.meta.修得済み科目の入力状況 === '完了') {
         this.handleQuestion(input)
       } else if (input.trim() === '以上') {
@@ -199,7 +222,14 @@ export const useStore = defineStore('main', {
     registerPastCourses(input) {
       if (this.meta?.修得済み科目の入力状況 !== '入力中') return
 
-      const { year, term, found, notFound } = parseCourseList(this.courseData.database, input)
+      const { データベース } = this.courseData
+      const {
+        学年: year,
+        学期: term,
+        見つかった科目の科目コードの一覧: found,
+        見つからなかった科目名の一覧: notFound,
+        クラスを選ぶ必要がある科目名の一覧: needsClass,
+      } = parseCourseList(データベース, input)
       if (!isPastTerm(this.meta, year, term)) {
         this.messages.push(
           systemMessage(
@@ -211,9 +241,8 @@ export const useStore = defineStore('main', {
 
       this.$patch((state) => {
         for (const course of found) {
-          const reference = courseReference(course)
-          if (!reference || state.records.some((row) => sameCourse(row, reference))) continue
-          state.records.push({ 学年: year, 学期: term, ...reference, 修得状況: '修得' })
+          if (state.records.some((row) => isSameCourse(row, course))) continue
+          state.records.push({ 学年: year, 学期: term, ...course, 修得状況: '修得' })
         }
 
         for (const name of new Set(notFound)) {
@@ -221,13 +250,27 @@ export const useStore = defineStore('main', {
             continue
           }
           state.messages.push(
-            systemMessage({
-              type: 'manualCourseForm',
-              学年: year,
-              学期: term,
-              科目名: name,
-              修得状況: '修得',
-            }),
+            systemMessage(
+              `「${name}」がデータベースに見つかりませんでした．` +
+                '科目名を間違えた場合は，この入力欄は使わずに，学年・学期と正しい科目名をもう一度送ってください．' +
+                `\n例）${year}年${term}学期\n正しい科目名`,
+              [],
+              { 学年: year, 学期: term, 科目名: name },
+            ),
+          )
+        }
+
+        for (const name of new Set(needsClass)) {
+          const candidates = getCourseListCandidates(データベース, name)
+          const options = candidates.map(({ 科目名, クラス }) =>
+            クラス === null ? 科目名 : `${科目名} クラス${クラス}`,
+          )
+          const example = options.find((option) => option.includes(' クラス')) ?? options[0] ?? name
+          state.messages.push(
+            systemMessage(
+              `「${name}」の候補から科目名とクラスを選んで送り直してください．` +
+                `\n候補：${options.join('、')}\n例）${year}年${term}学期\n${example}`,
+            ),
           )
         }
       })
@@ -242,90 +285,78 @@ export const useStore = defineStore('main', {
     handleQuestion(input) {
       if (!this.courseData) return
 
-      const { database, config, level, hasCourseYear } = this.courseData
-      const answer = answerChat(
-        database,
-        config,
-        level,
-        hasCourseYear,
+      const { データベース, 設定ファイル, 課程, 配当年次の有無 } = this.courseData
+      const { 文, 表 } = answerChat(
+        データベース,
+        設定ファイル,
+        課程,
+        配当年次の有無,
         input,
         this.meta,
         this.records,
         this.manualCourses,
       )
-      this.messages.push(systemMessage(answer))
+      this.messages.push(systemMessage(文, 表))
     },
 
-    addManualCourse(
-      name,
-      credits,
-      category1,
-      category2,
-      category3,
-      category4,
-      year,
-      term,
-      days,
-      periods,
-      status,
-    ) {
-      if (typeof name !== 'string' || !name.trim() || ![1, 2].includes(credits)) return
-      if (!['必修', '選択'].includes(category1)) return
-
+    addManualCourse(input) {
       const meta = this.meta
-      name = name.trim()
+      if (!meta || !isManualCourseDetails(input)) return null
+
+      const { 学年: year, 学期: term, 開講曜日: days, 開講講時: periods, 修得状況: status } = input
       const past = status === '修得'
-      if (past) {
-        if (meta?.修得済み科目の入力状況 !== '入力中' || !isPastTerm(meta, year, term)) return
-      } else if (
-        status !== '履修中' ||
-        !canEditTerm(meta, year, term) ||
-        !Array.isArray(days) ||
-        !days.length ||
-        !days.every((day) => courseDays.includes(day))
-      ) {
-        return
+      if (past && (meta.修得済み科目の入力状況 !== '入力中' || !isPastTerm(meta, year, term))) {
+        return null
       }
-
-      if (this.manualCourses.some((row) => sameTerm(row, year, term) && row.科目名 === name)) return
-
-      const fixedPeriod = !past && !days.includes('集中') && !days.includes('インターネット')
       if (
-        fixedPeriod &&
-        (!Array.isArray(periods) ||
-          !periods.length ||
-          !periods.every((period) => Number.isInteger(period) && period >= 1 && period <= 7))
+        !past &&
+        (status !== '履修中' ||
+          year !== meta.現在の学年 ||
+          !isTerm(term) ||
+          !isValidSchedule(days, periods))
       ) {
-        return
+        return null
       }
 
       const course = {
         学年: year,
         学期: term,
-        科目名: name,
-        単位: credits,
-        科目区分1: category1,
-        科目区分2: category2 ?? null,
-        科目区分3: category3 ?? null,
-        科目区分4: category4 ?? null,
+        科目名: input.科目名.trim(),
+        単位: input.単位,
+        科目区分1: input.科目区分1,
+        科目区分2: input.科目区分2 ?? null,
+        科目区分3: input.科目区分3 ?? null,
+        科目区分4: input.科目区分4 ?? null,
         開講曜日: past ? null : [...days],
-        開講講時: fixedPeriod ? [...periods] : null,
+        開講講時: past || periods === null ? null : [...periods],
         修得状況: status,
       }
-      if (past || canRegister(this, term, course)) this.manualCourses.push(course)
+      let result
+      if (past) {
+        const duplicate = this.manualCourses.some(
+          (row) => sameTerm(row, year, term) && row.科目名 === course.科目名,
+        )
+        result = duplicate ? '登録済み' : 'できる'
+      } else {
+        result = registrationResult(this, term, course)
+      }
+      if (result === 'できる') this.manualCourses.push(course)
+      return result
     },
 
     addCourse(term, course) {
-      const year = this.meta?.現在の学年
       const reference = courseReference(course)
-      if (!reference || !canEditTerm(this.meta, year, term)) return
-      if (this.records.some((row) => sameTerm(row, year, term) && sameCourse(row, reference)))
-        return
-
-      const identifier = reference.クラス === null ? reference.科目コード : reference
-      if (canRegister(this, term, identifier)) {
-        this.records.push({ 学年: year, 学期: term, ...reference, 修得状況: '履修中' })
+      if (!this.meta || !reference || !isTerm(term)) return null
+      const result = registrationResult(this, term, reference)
+      if (result === 'できる') {
+        this.records.push({
+          学年: this.meta.現在の学年,
+          学期: term,
+          ...reference,
+          修得状況: '履修中',
+        })
       }
+      return result
     },
 
     removeCourse(term, course) {
@@ -337,7 +368,7 @@ export const useStore = defineStore('main', {
       const index = removalList.findIndex(
         (row) =>
           sameTerm(row, year, term) &&
-          (reference ? sameCourse(row, reference) : row.科目名 === course),
+          (reference ? isSameCourse(row, reference) : row.科目名 === course),
       )
       if (index !== -1) removalList.splice(index, 1)
     },

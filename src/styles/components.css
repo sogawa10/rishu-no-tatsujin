@@ -1,0 +1,295 @@
+/* =========================================================
+   components.css — 共通パーツ（クラスを付けるだけで使える）
+   .px-window / .px-btn / .px-badge / .px-input / .px-bubble
+   ========================================================= */
+
+/* ---------- ウィンドウ（RPGのメッセージ枠風） ---------- */
+.px-window {
+  position: relative;
+  background: var(--color-surface);
+  box-shadow: var(--pixel-border-shadow);
+  margin: var(--px);
+  padding: var(--sp-4);
+}
+
+.px-window__title {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin: calc(var(--sp-4) * -1) calc(var(--sp-4) * -1) var(--sp-4);
+  padding: var(--sp-2) var(--sp-4);
+  background: var(--color-primary);
+  color: #fff;
+  font-size: var(--fs-lg);
+  border-bottom: var(--px) solid var(--color-outline);
+  text-shadow: 2px 2px 0 var(--purple-800);
+}
+
+.px-window--dark {
+  background: var(--purple-800);
+  color: var(--purple-100);
+}
+
+/* ---------- ボタン ---------- */
+.px-btn {
+  --btn-bg: var(--color-primary);
+  --btn-shade: var(--color-primary-dark);
+  --btn-fg: #fff;
+
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  margin: var(--px);
+  padding: var(--sp-2) var(--sp-4);
+  font-family: inherit;
+  font-size: var(--fs-md);
+  color: var(--btn-fg);
+  background: var(--btn-bg);
+  border: none;
+  cursor: pointer;
+  box-shadow:
+    var(--pixel-border),
+    inset calc(var(--px) * -1) calc(var(--px) * -1) 0 0 var(--btn-shade),
+    inset var(--px) var(--px) 0 0 rgb(255 255 255 / 0.35);
+  transition: transform 60ms steps(1);
+}
+
+.px-btn:hover {
+  filter: brightness(1.08);
+}
+
+.px-btn:active {
+  transform: translateY(var(--px));
+  box-shadow:
+    var(--pixel-border),
+    inset var(--px) var(--px) 0 0 var(--btn-shade);
+}
+
+.px-btn:focus-visible {
+  outline: var(--px) dashed var(--pink);
+  outline-offset: calc(var(--px) * 2);
+}
+
+.px-btn:disabled {
+  --btn-bg: var(--purple-200);
+  --btn-shade: var(--purple-300);
+  --btn-fg: var(--purple-400);
+  cursor: not-allowed;
+  transform: none;
+}
+
+.px-btn--pink {
+  --btn-bg: var(--pink);
+  --btn-shade: var(--pink-dark);
+  --btn-fg: var(--purple-900);
+}
+.px-btn--mint {
+  --btn-bg: var(--mint);
+  --btn-shade: var(--mint-dark);
+  --btn-fg: var(--purple-900);
+}
+.px-btn--ghost {
+  --btn-bg: var(--color-surface);
+  --btn-shade: var(--purple-200);
+  --btn-fg: var(--purple-800);
+}
+.px-btn--sm {
+  padding: 2px var(--sp-2);
+  font-size: var(--fs-sm);
+}
+
+/* ---------- バッジ（科目区分・単位など） ---------- */
+.px-badge {
+  display: inline-block;
+  padding: 0 var(--sp-2);
+  margin: 2px;
+  font-size: var(--fs-xs);
+  line-height: 20px;
+  color: var(--purple-900);
+  background: var(--purple-200);
+  box-shadow:
+    0 -2px 0 0 var(--color-outline),
+    0 2px 0 0 var(--color-outline),
+    -2px 0 0 0 var(--color-outline),
+    2px 0 0 0 var(--color-outline);
+}
+.px-badge--required {
+  background: var(--course-required);
+}
+.px-badge--elective {
+  background: var(--course-elective);
+}
+
+/* 難易度ラベル：記号つき（色だけに頼らない） */
+.px-badge--recommend,
+.px-badge--difficult,
+.px-badge--nodata {
+  white-space: nowrap;
+}
+.px-badge--recommend {
+  background: var(--label-recommend);
+}
+.px-badge--recommend::before {
+  content: '★';
+  margin-right: 2px;
+}
+.px-badge--difficult {
+  background: var(--label-difficult);
+  color: #fff;
+}
+.px-badge--difficult::before {
+  content: '！';
+}
+.px-badge--nodata {
+  background: var(--label-nodata);
+  color: var(--color-text-sub);
+  box-shadow: none;
+  outline: 2px dashed var(--purple-400);
+}
+.px-badge--nodata::before {
+  content: '？';
+}
+
+/* ---------- 入力欄 ---------- */
+.px-input,
+.px-select {
+  margin: var(--px);
+  width: calc(100% - var(--px) * 2);
+  padding: var(--sp-2) var(--sp-3);
+  font-family: inherit;
+  font-size: var(--fs-md);
+  color: var(--color-text);
+  background: var(--color-surface);
+  border: none;
+  box-shadow:
+    var(--pixel-border),
+    inset var(--px) var(--px) 0 0 var(--purple-200);
+}
+.px-input:focus,
+.px-select:focus {
+  outline: none;
+  box-shadow:
+    var(--pixel-border),
+    inset var(--px) var(--px) 0 0 var(--purple-200),
+    0 0 0 calc(var(--px) * 2) var(--pink);
+}
+.px-label {
+  display: block;
+  margin-bottom: var(--sp-1);
+  font-size: var(--fs-sm);
+  color: var(--color-text-sub);
+}
+
+/* ---------- 吹き出し（チャット） ---------- */
+.px-bubble {
+  position: relative;
+  max-width: 80%;
+  margin: var(--px) var(--px) var(--sp-3);
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--color-surface);
+  box-shadow: var(--pixel-border);
+  white-space: pre-wrap;
+}
+/* しっぽ（ドット3段） */
+.px-bubble::after {
+  content: '';
+  position: absolute;
+  bottom: calc(var(--px) * -3);
+  left: var(--sp-3);
+  width: var(--px);
+  height: var(--px);
+  background: var(--color-outline);
+  box-shadow:
+    var(--px) 0 0 var(--color-outline),
+    calc(var(--px) * 2) 0 0 var(--color-outline),
+    0 var(--px) 0 var(--color-outline),
+    var(--px) var(--px) 0 var(--color-outline),
+    0 calc(var(--px) * 2) 0 var(--color-outline);
+}
+.px-bubble--me {
+  margin-left: auto;
+  background: var(--purple-300);
+}
+.px-bubble--me::after {
+  left: auto;
+  right: var(--sp-3);
+  transform: scaleX(-1);
+}
+
+/* ---------- 進捗ゲージ（HPバー風：不足単位など） ---------- */
+.px-gauge {
+  position: relative;
+  height: 16px;
+  margin: var(--px);
+  background: var(--purple-200);
+  box-shadow: var(--pixel-border);
+}
+.px-gauge__fill {
+  height: 100%;
+  background: repeating-linear-gradient(90deg, var(--mint) 0 8px, var(--mint-dark) 8px 10px);
+  transition: width 400ms steps(12);
+}
+.px-gauge--warn .px-gauge__fill {
+  background: repeating-linear-gradient(90deg, var(--yellow) 0 8px, var(--yellow-dark) 8px 10px);
+}
+
+/* ---------- ダイアログ ---------- */
+.px-overlay {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: var(--sp-4);
+  background: rgb(42 24 70 / 0.55);
+  z-index: 100;
+}
+.px-overlay .px-window {
+  width: min(480px, 100%);
+  animation: px-pop 200ms steps(4);
+}
+
+/* ---------- アニメーション（カクカク = steps） ---------- */
+@keyframes px-pop {
+  from {
+    transform: scale(0.6);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+@keyframes px-bounce {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(calc(var(--px) * -2));
+  }
+}
+@keyframes px-blink {
+  50% {
+    opacity: 0;
+  }
+}
+.px-bounce {
+  animation: px-bounce 1s steps(2) infinite;
+}
+.px-cursor::after {
+  content: '▼';
+  margin-left: var(--sp-1);
+  font-size: var(--fs-xs);
+  animation: px-blink 1s steps(1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
