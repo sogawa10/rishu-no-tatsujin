@@ -1,9 +1,318 @@
-export function getCandidateCourses() {
-  throw new Error('未実装')
+import {
+  findCourses,
+  getCourseContent,
+  getEarnedCourses,
+  getLabel,
+  isSameCourse,
+  toCodeObject,
+} from './courseData.js'
+import { getShortage } from './credits.js'
+import { canAddCourse, getFreeSlots } from './timetable.js'
+
+const WEEKDAYS = ['月', '火', '水', '木', '金', '土']
+
+// 現在の時期から，時間割を組む・確認する学期を決める（4月なら春・秋，9月なら秋のみ）
+function getTargetTerms(currentTerm) {
+  return currentTerm === '9月' ? ['秋'] : ['春', '秋']
 }
-export function planTimetable() {
-  throw new Error('未実装')
+
+// 指定した学年・学期の時間割（履修状況とデータベースにない科目）
+function getTermTimetable(records, manualCourses, year, term) {
+  const inTerm = (row) => row.学年 === year && row.学期 === term
+  return { records: records.filter(inTerm), manualCourses: manualCourses.filter(inTerm) }
 }
-export function checkTimetable() {
-  throw new Error('未実装')
+
+// 時間割に入れる科目を，履修状況の1件の形にする
+function toRecord(code, year, term) {
+  return { 学年: year, 学期: term, ...toCodeObject(code), 修得状況: '履修中' }
+}
+
+// 修得済みか，時間割に登録済み（履修中）の科目の科目コード．
+// 同じ科目を2回履修しないよう，クラスが違っても同じ科目コードなら含める
+function getTakenCodes(records, manualCourses) {
+  const earned = getEarnedCourses(records, manualCourses).修得済み科目コードの一覧
+  const registered = records.filter((record) => record.修得状況 === '履修中')
+  return new Set([...earned, ...registered].map((course) => course.科目コード))
+}
+
+function getCourseLabel(config, program, content) {
+  return getLabel(config, program, content.登録者数, content.得点分布)
+}
+
+// 科目が使うコマ（例："月-3"）の一覧．集中・インターネットの組はコマを使わない
+function getSlotKeys(content) {
+  return (content.開講コマ ?? []).flatMap(([day, periods]) =>
+    WEEKDAYS.includes(day) && Array.isArray(periods)
+      ? periods.map((period) => `${day}-${period}`)
+      : [],
+  )
+}
+
+// 科目が区分の match をすべて満たすか
+function matchesCategory(course, match) {
+  return Object.entries(match ?? {}).every(([key, value]) => course[key] === value)
+}
+
+// 科目が登録必須（must_register）の区分に属するか
+function isMustRegister(node, course) {
+  if (!matchesCategory(course, node.match)) return false
+  if (node.must_register) return true
+  return (node.children ?? []).some((child) => isMustRegister(child, course))
+}
+
+// 科目が属する一番下の区分について，最上位からの match をまとめたもの（例：{ 科目区分1: '選択', 科目区分2: 'A', ... }）．
+// max_credits だけを持つ区分（専攻共通特殊講義）は不足単位表にない区分なので，その上の区分で止める
+function getCategoryMatch(node, course, parentMatch = {}) {
+  const match = { ...parentMatch, ...node.match }
+  for (const child of node.children ?? []) {
+    const capOnly = child.min_credits == null && child.max_credits != null
+    if (!capOnly && matchesCategory(course, child.match)) {
+      return getCategoryMatch(child, course, match)
+    }
+  }
+  return match
+}
+
+// 卒業・修了までの不足単位数
+function getTotalShortage(database, config, records, manualCourses) {
+  return getShortage(database, config, records, manualCourses)['卒業・修了までの不足単位数']
+}
+
+// 学期 term の空きコマに入る追加候補を選ぶ．
+// records と manualCourses は store の履修状況とデータベースにない科目（すべて）．
+// shortageTable は getShortage の不足単位表，freeSlots は getFreeSlots の空きコマの一覧．
+// 戻り値は，採用した順の { 科目コード, クラス } の一覧
+export function getCandidateCourses(
+  database,
+  config,
+  program,
+  hasAssignedYear,
+  records,
+  manualCourses,
+  shortageTable,
+  term,
+  freeSlots,
+  currentYear,
+) {
+  // 1. 空きコマごとに，その学期に開講される科目を探す
+  const codes = []
+  for (const slot of freeSlots) {
+    const found = findCourses(database, {
+      開講期間: term,
+      開講コマ: [slot.開講曜日, slot.開講講時],
+    })
+    for (const code of found) {
+      if (!codes.some((c) => isSameCourse(c, code))) codes.push(code)
+    }
+  }
+
+  // 2. 未修得で時間割に含まれず，配当年次が現在の学年以下の科目に絞る
+  // 3. ラベルを求め，4. の並べ方に使う情報をまとめる
+  const taken = getTakenCodes(records, manualCourses)
+  const totalShortage = shortageTable[shortageTable.length - 1].不足単位数
+  const courses = []
+  for (const code of codes) {
+    if (taken.has(code.科目コード)) continue
+    const content = getCourseContent(database, code)
+    if (hasAssignedYear && content.配当年次 > currentYear) continue
+
+    const mustRegister =
+      hasAssignedYear &&
+      content.配当年次 === currentYear &&
+      isMustRegister(config.requirements, content)
+    // 不足単位が残る区分の科目：加えると卒業・修了までの不足単位数が減る科目
+    const withCourse = [...records, toRecord(code, currentYear, term)]
+    const fillsShortage =
+      getTotalShortage(database, config, withCourse, manualCourses) < totalShortage
+    const recommended = getCourseLabel(config, program, content) === 'おすすめ'
+    courses.push({ code, mustRegister, fillsShortage, recommended })
+  }
+
+  // 4. ①登録必須の区分の科目 ②不足単位が残る区分の科目 ③それ以外の科目 の順．
+  // ②と③の中では，おすすめの科目を先にする
+  const rank = (course) => {
+    if (course.mustRegister) return 0
+    return (course.fillsShortage ? 1 : 3) + (course.recommended ? 0 : 1)
+  }
+  courses.sort((a, b) => rank(a) - rank(b))
+
+  // 5. ①はすべて採用し，②③は登録上限（大学院は合計の不足単位数が0になる）まで採用する．
+  // 同じコマに1科目だけ入れることや，週2回以上の科目の開講コマがすべて空いていることは，
+  // 採用した科目を時間割に入れたものとして canAddCourse で確かめる
+  // （変更できない学期の判定は，対象の学期を決める側で行うため，現在の時期は渡さない）
+  const picked = []
+  let remaining = totalShortage
+  for (const course of courses) {
+    if (picked.some((code) => code.科目コード === course.code.科目コード)) continue
+
+    const working = [...records, ...picked.map((code) => toRecord(code, currentYear, term))]
+    const result = canAddCourse(
+      database,
+      config,
+      program,
+      working,
+      manualCourses,
+      currentYear,
+      null,
+      term,
+      course.code,
+    )
+    const canAdd = result === 'できる' || (course.mustRegister && result === '上限超過')
+    if (!canAdd) continue
+
+    // 大学院は，合計の不足単位数が0になるまで，不足単位数が減る科目だけを採用する
+    // （必修の研究実験は集中のため空きコマからは探せず，選択の科目だけでは0にならないため）
+    if (program === '大学院' && !course.mustRegister) {
+      const withCourse = [...working, toRecord(course.code, currentYear, term)]
+      const after = getTotalShortage(database, config, withCourse, manualCourses)
+      if (after >= remaining) continue
+      remaining = after
+    }
+    picked.push(course.code)
+  }
+  return picked
+}
+
+// 対象の学期ごとに空きコマを求め，追加候補を選ぶ．
+// 秋学期は，春学期に選んだ候補も時間割に入れたものとして求める（年間の登録上限と不足単位数を合わせるため）
+function pickCandidates(
+  database,
+  config,
+  program,
+  hasAssignedYear,
+  records,
+  manualCourses,
+  currentYear,
+  currentTerm,
+) {
+  let working = records
+  const picked = []
+  for (const term of getTargetTerms(currentTerm)) {
+    const timetable = getTermTimetable(working, manualCourses, currentYear, term)
+    const freeSlots = getFreeSlots(database, timetable.records, timetable.manualCourses)
+    const { 不足単位表 } = getShortage(database, config, working, manualCourses)
+    const codes = getCandidateCourses(
+      database,
+      config,
+      program,
+      hasAssignedYear,
+      working,
+      manualCourses,
+      不足単位表,
+      term,
+      freeSlots,
+      currentYear,
+    )
+    picked.push(...codes)
+    working = [...working, ...codes.map((code) => toRecord(code, currentYear, term))]
+  }
+  return picked
+}
+
+// 時間割の高難易度の科目ごとに，同じ区分のおすすめの科目で，
+// 空きコマか元の科目と同じコマに入るものを代替候補とする
+function findAlternatives(
+  database,
+  config,
+  program,
+  hasAssignedYear,
+  records,
+  manualCourses,
+  currentYear,
+  currentTerm,
+) {
+  const terms = getTargetTerms(currentTerm)
+  const taken = getTakenCodes(records, manualCourses)
+
+  const freeSlotKeys = {}
+  for (const term of terms) {
+    const timetable = getTermTimetable(records, manualCourses, currentYear, term)
+    const freeSlots = getFreeSlots(database, timetable.records, timetable.manualCourses)
+    freeSlotKeys[term] = freeSlots.map((slot) => `${slot.開講曜日}-${slot.開講講時}`)
+  }
+
+  const timetableRecords = records.filter(
+    (record) =>
+      record.学年 === currentYear && terms.includes(record.学期) && record.修得状況 === '履修中',
+  )
+  const alternatives = []
+  for (const record of timetableRecords) {
+    const original = getCourseContent(database, record)
+    if (!original || getCourseLabel(config, program, original) !== '高難易度') continue
+
+    const match = getCategoryMatch(config.requirements, original)
+    const sameCategory = Object.keys(match).length ? findCourses(database, match) : []
+    const candidates = sameCategory.filter((code) => {
+      if (taken.has(code.科目コード)) return false
+      const content = getCourseContent(database, code)
+      if (!terms.includes(content.開講期間)) return false
+      if (hasAssignedYear && content.配当年次 > currentYear) return false
+      if (getCourseLabel(config, program, content) !== 'おすすめ') return false
+
+      // 空きコマか，元の科目のコマ（同じ学期のとき）に入るか
+      const usable = [...freeSlotKeys[content.開講期間]]
+      if (content.開講期間 === original.開講期間) usable.push(...getSlotKeys(original))
+      return getSlotKeys(content).every((key) => usable.includes(key))
+    })
+
+    alternatives.push({
+      高難易度の科目: toCodeObject(record),
+      代替候補の科目コードの一覧: candidates,
+    })
+  }
+  return alternatives
+}
+
+// records と manualCourses は store の履修状況とデータベースにない科目（すべて）
+export function planTimetable(
+  database,
+  config,
+  program,
+  hasAssignedYear,
+  records,
+  manualCourses,
+  currentYear,
+  currentTerm,
+) {
+  const { 不足単位表 } = getShortage(database, config, records, manualCourses)
+  const candidates = pickCandidates(
+    database,
+    config,
+    program,
+    hasAssignedYear,
+    records,
+    manualCourses,
+    currentYear,
+    currentTerm,
+  )
+  return { 不足単位表, 追加候補の科目コードの一覧: candidates }
+}
+
+// 不足単位表は，時間割の科目（履修中）をすべて修得した場合の見込み
+export function checkTimetable(
+  database,
+  config,
+  program,
+  hasAssignedYear,
+  records,
+  manualCourses,
+  currentYear,
+  currentTerm,
+) {
+  const args = [
+    database,
+    config,
+    program,
+    hasAssignedYear,
+    records,
+    manualCourses,
+    currentYear,
+    currentTerm,
+  ]
+  const { 不足単位表 } = getShortage(database, config, records, manualCourses)
+  return {
+    不足単位表,
+    追加候補の科目コードの一覧: pickCandidates(...args),
+    代替案: findAlternatives(...args),
+  }
 }
