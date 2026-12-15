@@ -18,7 +18,7 @@ const title = computed(() =>
   props.day === null ? '集中・インターネット' : `${props.day}曜${props.period}講時`,
 )
 
-// 開講される科目の検索，修得済み科目の除外，ラベルの判定は getSlotCourses が行う
+// 開講される科目の検索，修得済み科目・配当年次が現在の学年より上の科目の除外，ラベルの判定は getSlotCourses が行う
 // （集中・インターネット欄の場合は，day と period が null のまま渡す）
 const courses = computed(() =>
   getSlotCourses(
@@ -29,6 +29,8 @@ const courses = computed(() =>
     props.day,
     props.period,
     store.records,
+    store.courseData.配当年次の有無,
+    store.meta.現在の学年,
   ),
 )
 

@@ -171,10 +171,22 @@ export function getFreeSlots(database, records, manualCourses) {
  * day に "集中" または "インターネット" を渡した場合は, その曜日の科目だけを返す.
  * 次の科目は一覧から除く(どちらもクラスまで区別する):
  *   修得済みの科目 / 時間割に登録済み(修得状況が「履修中」)の科目
+ * また, 配当年次が現在の学年より上の科目も除く(配当年次がない情報工学専攻は絞り込まない).
  * records: 履修状況(すべて).
+ * hasAssignedYear: 配当年次の有無. currentYear: 現在の学年.
  * 戻り値: [{ 科目コード, クラス, 科目名, 科目区分1〜4, 単位, ラベル }]
  */
-export function getSlotCourses(database, config, program, term, day, period, records) {
+export function getSlotCourses(
+  database,
+  config,
+  program,
+  term,
+  day,
+  period,
+  records,
+  hasAssignedYear,
+  currentYear,
+) {
   let codes
   if (day === null || day === undefined) {
     codes = []
@@ -201,6 +213,11 @@ export function getSlotCourses(database, config, program, term, day, period, rec
 
   return codes
     .filter((code) => !excluded.some((e) => isSameCourse(e, code)))
+    .filter(
+      (code) =>
+        !hasAssignedYear ||
+        getCourseContent(database, code, ['配当年次'])['配当年次'] <= currentYear,
+    )
     .map((code) => {
       const content = getCourseContent(database, code, [
         '科目名',
