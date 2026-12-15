@@ -59,6 +59,13 @@ function findCourseName(words, start, { fullNames, aliases, maxLength }) {
   return exactMatch ?? aliasMatch
 }
 
+// 過去の修得科目を聞き返すときも、一覧の解析と同じ表記ゆれ・別名を扱う。
+export function getCourseListCandidates(database, courseName) {
+  const name = normalizeForComparison(courseName)
+  const { fullNames, aliases } = indexCourseNames(database)
+  return fullNames.get(name) ?? aliases.get(name) ?? []
+}
+
 function parseClassNumber(value) {
   const number = Number(value)
   return /^\d+$/u.test(value) && Number.isSafeInteger(number) && number > 0 ? number : null

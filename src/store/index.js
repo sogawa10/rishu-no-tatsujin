@@ -1,37 +1,431 @@
-// 中身を実装するまでは引数を使わないため，未使用の警告を止めている（全関数を実装したら次の行を消す）
-/* oxlint-disable no-unused-vars */
 import { defineStore } from 'pinia'
+import { answerChat, getCourseListCandidates, parseCourseList } from '../logic/chat.js'
+import { isSameCourse, loadData, toCodeObject } from '../logic/courseData.js'
+import { canAddCourse } from '../logic/timetable.js'
+
+const storageKey = 'rishu-no-tatsujin'
+const subscribedStores = new WeakSet()
+const finalYears = new Map([
+  ['インテリジェント情報工学科', 4],
+  ['情報システムデザイン学科', 4],
+  ['情報工学専攻', 2],
+])
+const weekdays = ['月', '火', '水', '木', '金', '土']
+const courseDays = [...weekdays, '集中', 'インターネット']
+
+function isValidYear(program, year) {
+  return Number.isInteger(year) && year >= 1 && year <= finalYears.get(program)
+}
+
+function isTerm(term) {
+  return term === '春' || term === '秋'
+}
+
+function currentTerm(meta) {
+  return meta.現在の時期 === '4月' ? '春' : '秋'
+}
+
+function isPastTerm(meta, year, term) {
+  return (
+    isValidYear(meta.所属, year) &&
+    isTerm(term) &&
+    (year < meta.現在の学年 ||
+      (year === meta.現在の学年 && term === '春' && meta.現在の時期 === '9月'))
+  )
+}
+
+function canEditTerm(meta, year, term) {
+  return (
+    meta && year === meta.現在の学年 && isTerm(term) && (term === '秋' || meta.現在の時期 === '4月')
+  )
+}
+
+function courseReference(course) {
+  const reference = toCodeObject(course)
+  const { 科目コード, クラス } = reference
+  if (!Number.isInteger(科目コード) || (クラス !== null && !Number.isInteger(クラス))) return null
+  return reference
+}
+
+function sameTerm(course, year, term) {
+  return course.学年 === year && course.学期 === term
+}
+
+function resultKey(course) {
+  const reference = courseReference(course)
+  if (reference) return `${reference.科目コード}:${reference.クラス ?? ''}`
+  return typeof course?.科目名 === 'string' ? `manual:${course.科目名}` : null
+}
+
+function pastCoursesPrompt(meta) {
+  return (
+    `${meta.所属}に所属の${meta.現在の学年}年${currentTerm(meta)}学期ですね．` +
+    '過去に修得した科目を，学年・学期ごとに教えてください．' +
+    '1行目に学年・学期（例：1年春学期），2行目以降に科目名を書いてください．' +
+    'すべて送り終えたら「以上」と送ってください．'
+  )
+}
+
+function systemMessage(文, 表 = [], 入力欄 = null) {
+  return { 送信者: 'システム', 内容: { 文, 表, 入力欄 } }
+}
+
+function isValidMeta(meta) {
+  return (
+    meta &&
+    isValidYear(meta.所属, meta.現在の学年) &&
+    ['4月', '9月'].includes(meta.現在の時期) &&
+    ['入力中', '完了'].includes(meta.修得済み科目の入力状況)
+  )
+}
+
+function isStoredCourse(row, program) {
+  return (
+    row &&
+    isValidYear(program, row.学年) &&
+    isTerm(row.学期) &&
+    ['修得', '落単', '履修中'].includes(row.修得状況)
+  )
+}
+
+function isManualCourseDetails(course) {
+  return (
+    typeof course?.科目名 === 'string' &&
+    Boolean(course.科目名.trim()) &&
+    [1, 2].includes(course.単位) &&
+    ['必修', '選択'].includes(course.科目区分1) &&
+    [course.科目区分2, course.科目区分3, course.科目区分4].every(
+      (category) => category == null || typeof category === 'string',
+    )
+  )
+}
+
+function isValidSchedule(days, periods) {
+  if (!Array.isArray(days) || !days.length || !days.every((day) => courseDays.includes(day))) {
+    return false
+  }
+  if (!days.some((day) => weekdays.includes(day))) return periods === null
+  return (
+    Array.isArray(periods) &&
+    periods.length > 0 &&
+    periods.every((period) => Number.isInteger(period) && period >= 1 && period <= 7)
+  )
+}
+
+function readStoredState() {
+  try {
+    const saved = JSON.parse(globalThis.localStorage?.getItem(storageKey) ?? 'null')
+    if (!isValidMeta(saved?.meta)) return null
+
+    const { meta, records, manualCourses } = saved
+    const program = meta.所属
+    if (
+      !Array.isArray(records) ||
+      !records.every((row) => isStoredCourse(row, program) && courseReference(row)) ||
+      !Array.isArray(manualCourses) ||
+      !manualCourses.every(
+        (row) =>
+          isStoredCourse(row, program) &&
+          isManualCourseDetails(row) &&
+          ((row.修得状況 !== '履修中' && row.開講曜日 === null && row.開講講時 === null) ||
+            isValidSchedule(row.開講曜日, row.開講講時)),
+      )
+    ) {
+      return null
+    }
+    return { meta, records, manualCourses }
+  } catch {
+    return null
+  }
+}
+
+function serializeState({ meta, records, manualCourses }) {
+  return JSON.stringify({ meta, records, manualCourses })
+}
+
+function subscribeToStorage(store) {
+  if (subscribedStores.has(store)) return
+  subscribedStores.add(store)
+
+  let previous = serializeState(store)
+  store.$subscribe(
+    (_, state) => {
+      if (!state.meta) return
+      const snapshot = serializeState(state)
+      if (snapshot === previous) return
+      try {
+        globalThis.localStorage?.setItem(storageKey, snapshot)
+        previous = snapshot
+      } catch {
+        // 保存できない場合も、ブラウザを開いている間は現在の状態を使用できる。
+      }
+    },
+    { detached: true, flush: 'sync' },
+  )
+}
+
+function registrationResult(store, term, course) {
+  const { データベース, 設定ファイル, 課程 } = store.courseData
+  return canAddCourse(
+    データベース,
+    設定ファイル,
+    課程,
+    store.records,
+    store.manualCourses,
+    store.meta.現在の学年,
+    store.meta.現在の時期,
+    term,
+    course,
+  )
+}
 
 export const useStore = defineStore('main', {
   state: () => ({
-    meta: null, // メタ情報（4章）
-    records: [], // 履修状況（4章）
-    manualCourses: [], // データベースにない科目（4章）
-    courseData: null, // loadData の出力（データベース，設定ファイル，課程，配当年次の有無）
-    messages: [], // チャットの履歴（送信者と内容）
+    meta: null,
+    records: [],
+    manualCourses: [],
+    courseData: null,
+    messages: [],
   }),
 
   actions: {
-    initState(program, grade, term) {},
+    initState(program, year, month) {
+      const meta = {
+        所属: program,
+        現在の学年: year,
+        現在の時期: month,
+        修得済み科目の入力状況: '入力中',
+      }
+      if (this.meta || !isValidMeta(meta)) return
 
-    restoreState() {
-      return false
+      const courseData = loadData(program)
+      subscribeToStorage(this)
+      this.$patch({ meta, courseData, messages: [systemMessage(pastCoursesPrompt(meta))] })
     },
 
-    sendMessage(text) {},
+    sendMessage(input) {
+      if (!this.meta || typeof input !== 'string' || !input.trim()) return
 
-    registerPastCourses(text) {},
+      this.messages.push({
+        送信者: 'ユーザー',
+        内容: { 文: input, 表: [], 入力欄: null },
+      })
+      if (this.meta.修得済み科目の入力状況 === '完了') {
+        this.handleQuestion(input)
+      } else if (input.trim() === '以上') {
+        this.finishPastCourses()
+      } else {
+        this.registerPastCourses(input)
+      }
+    },
 
-    finishPastCourses() {},
+    registerPastCourses(input) {
+      if (this.meta?.修得済み科目の入力状況 !== '入力中') return
 
-    handleQuestion(text) {},
+      const { データベース } = this.courseData
+      const {
+        学年: year,
+        学期: term,
+        見つかった科目の科目コードの一覧: found,
+        見つからなかった科目名の一覧: notFound,
+        クラスを選ぶ必要がある科目名の一覧: needsClass,
+      } = parseCourseList(データベース, input)
+      if (!isPastTerm(this.meta, year, term)) {
+        this.messages.push(
+          systemMessage(
+            '1行目に現在より前の学年・学期（例：1年春学期）を書いて送り直してください．',
+          ),
+        )
+        return
+      }
 
-    addManualCourse(course) {},
+      this.$patch((state) => {
+        const previousCount = state.records.length
+        for (const course of found) {
+          if (state.records.some((row) => isSameCourse(row, course))) continue
+          state.records.push({ 学年: year, 学期: term, ...course, 修得状況: '修得' })
+        }
 
-    addCourse(term, code) {},
+        const addedCount = state.records.length - previousCount
+        if (addedCount > 0) {
+          state.messages.push(
+            systemMessage(
+              `${year}年${term}学期の科目を${addedCount}件登録しました．` +
+                '続けて次の学期を送るか，すべて送り終えたら「以上」と送ってください．',
+            ),
+          )
+        }
 
-    removeCourse(term, code) {},
+        for (const name of new Set(notFound)) {
+          if (state.manualCourses.some((row) => sameTerm(row, year, term) && row.科目名 === name)) {
+            continue
+          }
+          state.messages.push(
+            systemMessage(
+              `「${name}」がデータベースに見つかりませんでした．` +
+                '科目名を間違えた場合は，この入力欄は使わずに，学年・学期と正しい科目名をもう一度送ってください．' +
+                `\n例）${year}年${term}学期\n正しい科目名`,
+              [],
+              { 学年: year, 学期: term, 科目名: name },
+            ),
+          )
+        }
 
-    advanceTerm(results) {},
+        for (const name of new Set(needsClass)) {
+          const candidates = getCourseListCandidates(データベース, name)
+          const options = candidates.map(({ 科目名, クラス }) =>
+            クラス === null ? 科目名 : `${科目名} クラス${クラス}`,
+          )
+          const example = options.find((option) => option.includes(' クラス')) ?? options[0] ?? name
+          state.messages.push(
+            systemMessage(
+              `「${name}」の候補から科目名とクラスを選んで送り直してください．` +
+                `\n候補：${options.join('、')}\n例）${year}年${term}学期\n${example}`,
+            ),
+          )
+        }
+      })
+    },
+
+    finishPastCourses() {
+      if (this.meta?.修得済み科目の入力状況 === '入力中') {
+        this.meta.修得済み科目の入力状況 = '完了'
+      }
+    },
+
+    handleQuestion(input) {
+      if (!this.courseData) return
+
+      const { データベース, 設定ファイル, 課程, 配当年次の有無 } = this.courseData
+      const { 文, 表 } = answerChat(
+        データベース,
+        設定ファイル,
+        課程,
+        配当年次の有無,
+        input,
+        this.meta,
+        this.records,
+        this.manualCourses,
+      )
+      this.messages.push(systemMessage(文, 表))
+    },
+
+    addManualCourse(input) {
+      const meta = this.meta
+      if (!meta || !isManualCourseDetails(input)) return null
+
+      const { 学年: year, 学期: term, 開講曜日: days, 開講講時: periods, 修得状況: status } = input
+      const past = status === '修得'
+      if (past && (meta.修得済み科目の入力状況 !== '入力中' || !isPastTerm(meta, year, term))) {
+        return null
+      }
+      if (
+        !past &&
+        (status !== '履修中' ||
+          year !== meta.現在の学年 ||
+          !isTerm(term) ||
+          !isValidSchedule(days, periods))
+      ) {
+        return null
+      }
+
+      const course = {
+        学年: year,
+        学期: term,
+        科目名: input.科目名.trim(),
+        単位: input.単位,
+        科目区分1: input.科目区分1,
+        科目区分2: input.科目区分2 ?? null,
+        科目区分3: input.科目区分3 ?? null,
+        科目区分4: input.科目区分4 ?? null,
+        開講曜日: past ? null : [...days],
+        開講講時: past || periods === null ? null : [...periods],
+        修得状況: status,
+      }
+      let result
+      if (past) {
+        const duplicate = this.manualCourses.some(
+          (row) => sameTerm(row, year, term) && row.科目名 === course.科目名,
+        )
+        result = duplicate ? '登録済み' : 'できる'
+      } else {
+        result = registrationResult(this, term, course)
+      }
+      if (result === 'できる') this.manualCourses.push(course)
+      return result
+    },
+
+    addCourse(term, course) {
+      const reference = courseReference(course)
+      if (!this.meta || !reference || !isTerm(term)) return null
+      const result = registrationResult(this, term, reference)
+      if (result === 'できる') {
+        this.records.push({
+          学年: this.meta.現在の学年,
+          学期: term,
+          ...reference,
+          修得状況: '履修中',
+        })
+      }
+      return result
+    },
+
+    removeCourse(term, course) {
+      const year = this.meta?.現在の学年
+      if (!canEditTerm(this.meta, year, term)) return
+
+      const reference = courseReference(course)
+      const removalList = reference ? this.records : this.manualCourses
+      const index = removalList.findIndex(
+        (row) =>
+          sameTerm(row, year, term) &&
+          (reference ? isSameCourse(row, reference) : row.科目名 === course),
+      )
+      if (index !== -1) removalList.splice(index, 1)
+    },
+
+    // results は科目コード・クラスまたは科目名と、修得状況の組の配列。
+    advanceTerm(results = []) {
+      const meta = this.meta
+      if (!meta || !Array.isArray(results)) return
+
+      const year = meta.現在の学年
+      const term = currentTerm(meta)
+      if (term === '秋' && year === finalYears.get(meta.所属)) return
+
+      const courses = [...this.records, ...this.manualCourses].filter(
+        (row) => sameTerm(row, year, term) && row.修得状況 === '履修中',
+      )
+      const grades = new Map()
+      for (const result of results) {
+        const key = resultKey(result)
+        if (!key || grades.has(key) || !['修得', '落単'].includes(result.修得状況)) return
+        grades.set(key, result.修得状況)
+      }
+      if (grades.size !== courses.length || courses.some((row) => !grades.has(resultKey(row))))
+        return
+
+      this.$patch(() => {
+        for (const row of courses) row.修得状況 = grades.get(resultKey(row))
+        meta.現在の学年 = term === '春' ? year : year + 1
+        meta.現在の時期 = term === '春' ? '9月' : '4月'
+      })
+    },
+
+    restoreState() {
+      const saved = readStoredState()
+      if (!saved) return false
+
+      const courseData = loadData(saved.meta.所属)
+      const messages =
+        saved.meta.修得済み科目の入力状況 === '入力中'
+          ? [systemMessage(pastCoursesPrompt(saved.meta))]
+          : []
+      this.$patch((state) => {
+        Object.assign(state, saved, { courseData, messages })
+      })
+      subscribeToStorage(this)
+      return true
+    },
   },
 })
