@@ -27,29 +27,76 @@
 
 ## 必要な環境
 
-- Node.js（LTS版）
-- Git
+- Node.js：**24.15.0以上の24系（LTS）を推奨**します．22系なら22.22.2以上，または26以上でも使えます（依存パッケージの条件）．`node -v` で確認できます．
+- Git（クローンする場合）
 - VS Code（推奨）：プロジェクトを開くと，おすすめの拡張機能（Vue，ESLint，Prettier など）の案内が出るので入れてください．
 
 ## はじめ方
 
+コマンドは，ターミナル（Windows はコマンドプロンプトなど）で実行します．初回の依存パッケージのインストールには，インターネット接続が必要です．
+
+### Git でクローンする場合
+
 ```bash
-git clone <このリポジトリのURL>
+git clone https://github.com/sogawa10/rishu-no-tatsujin.git
 cd rishu-no-tatsujin
 npm install
 npm run dev
 ```
 
-表示されたURL（http://localhost:5173 など）をブラウザで開くと，アプリが表示されます．
+### ZIP をダウンロードする場合
+
+1. GitHub のリポジトリの「Code」→「Download ZIP」でダウンロードし，展開します．
+2. ターミナルで，展開したフォルダ（`package.json` があるフォルダ）に移動します．
+3. 次を実行します．`npm ci` は，`package-lock.json` に書かれたとおりの版の依存パッケージを入れます．
+
+```bash
+cd rishu-no-tatsujin-main
+npm ci
+npm run dev
+```
+
+ZIP には依存パッケージ（`node_modules`）が含まれないため，インストールが必要です．
+
+### ブラウザで開く
+
+`npm run dev` を実行したら，表示されたURL（http://localhost:5173 など）をブラウザで開きます．使っている間はターミナルを閉じないでください（終了は `Ctrl + C`）．
+
+`node src/main.js` の実行や，`index.html` をダブルクリックして開く方法では起動できません．
+
+### ビルドして確認する場合
+
+依存パッケージをインストールしたあとで実行します．
+
+```bash
+npm run build
+npm run preview
+```
+
+表示されたURL（http://localhost:4173 など）を開きます．ビルドでできる `dist/index.html` も，直接開くと表示されません．なお，入力したデータはURL（ポート番号を含む）ごとに別に保存されるため，`npm run dev` で入力した内容は引き継がれません．
+
+### 起動できないとき
+
+| 症状・エラー                                       | 対処                                                                         |
+| -------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `vite: command not found`（`vite` が認識されない） | `npm install`（ZIP の場合は `npm ci`）を実行する                             |
+| `Cannot find package 'vue'`                        | 依存パッケージを入れたうえで，`main.js` ではなく `npm run dev` で起動する    |
+| `Unknown file extension ".css"`                    | `main.js` を直接実行せず，`npm run dev` で起動する                           |
+| `ENOENT` と `package.json` が表示される            | `package.json` があるフォルダに移動してから実行する                          |
+| `EBADENGINE` の警告が出る                          | Node.js を「必要な環境」の版に更新し，依存パッケージを入れ直す               |
+| 画面が真っ白になる                                 | `index.html` を直接開いていないか確認し，`npm run dev` で表示されたURLを開く |
+
+解決しないときは，実行したコマンド，エラーメッセージの全文，OS，`node -v` の結果をチームに共有してください．
 
 ## よく使うコマンド
 
-| コマンド         | 内容                           |
-| ---------------- | ------------------------------ |
-| `npm run dev`    | 開発サーバーを起動する         |
-| `npm run lint`   | コードの間違いをチェックする   |
-| `npm run format` | コードの書き方を自動でそろえる |
-| `npm run build`  | 本番用にビルドする             |
+| コマンド          | 内容                             |
+| ----------------- | -------------------------------- |
+| `npm run dev`     | 開発サーバーを起動する           |
+| `npm run lint`    | コードの間違いをチェックする     |
+| `npm run format`  | コードの書き方を自動でそろえる   |
+| `npm run build`   | 本番用にビルドする               |
+| `npm run preview` | ビルドした結果を表示して確認する |
 
 ## ディレクトリ構成
 
