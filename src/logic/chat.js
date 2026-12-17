@@ -1,4 +1,5 @@
 import { getCourseContent, getEarnedCourses, getLabel } from './courseData.js'
+import { getShortage } from './credits.js'
 import { checkTimetable, planTimetable } from './planner.js'
 
 const UNDERGRADUATE_GRADES = ['A', 'B', 'C', 'D', 'F']
@@ -6,17 +7,87 @@ const GRADUATE_GRADES = ['A+', 'A', 'B+', 'B', 'C+', 'C', 'F']
 const GRADE_QUESTION = /得点分布|成績|難しい|難しさ|難易度|楽単/u
 const PLAN_QUESTION = /時間割(?:の?案)?を?(?:組んで|作って|組みたい|作りたい|提案して)/u
 const CHECK_QUESTION =
-  /時間割(?:の?案)?を?(?:確認|見直)|あと何単位|不足(?:している)?単位|(?:卒業|修了)(?:は|が)?できる/u
-const CHECK_CONTEXT_QUESTION =
-  /(?:単位数?|時間割(?:の?案)?|(?:卒業|修了|履修)(?:の?要件)?|履修状況)(?:では|には|は|が|も|で|に|の)?(?:不足|足り|大丈夫)/u
+  /^確認して[。.!?]*$|時間割(?:の?案)?を?(?:確認|見直)|(?:時間割(?:の?案)?|履修状況)(?:では|には|は|が|も|で|に|の)?(?:不足|足り|大丈夫)/u
+const SHORTAGE_QUESTION =
+  /^足りる[。.!?]*$|あと何単位|何単位(?:必要|不足|足り)|不足(?:している)?単位|(?:卒業|修了)(?:は|が)?できる/u
+const SHORTAGE_CONTEXT_QUESTION =
+  /(?:単位数?|(?:卒業|修了|履修)(?:の?要件)?)(?:では|には|は|が|も|で|に|の)?(?:不足|足り|大丈夫)/u
 const RECOMMENDATION_QUESTION = /学べる|(?:授業|科目)\s*(?:は|が)\s*(?:ある|ありま(?:す|せん))/u
 const COURSE_INFO_QUESTION = /概要|授業内容|教科書|どんな(?:授業|科目|講義)/u
 const DISPLAY_TOPIC_QUESTION =
   /(?:概要|授業内容|教科書|得点分布|成績(?:の?評価(?:の?基準)?)?|難易度|難しさ|楽単)について|について(?:は|の)?(?:概要|授業内容|教科書|得点分布|成績|難易度|難しさ|楽単)/u
+const GREETING =
+  /^(おはようございます|おはよう|こんにちは|こんばんは|はじめまして)(?=$|[\s、。,.!?])/u
+const GREETING_SEPARATOR = /^[\s、。,.!?]+/u
 const ALPHANUMERIC = /[A-Za-z0-9]/u
+// Unicodeのローマ数字，算用数字，または語尾・括弧の前後に独立したローマ数字を扱う．
+const COURSE_NUMBER =
+  /[\u2160-\u217f]+|[0-9０-９]+|(?<=[\s(（\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])[IVXＩＶＸ]+(?=\s*(?:[()（）]|$))/giu
+const ROMAN_VALUES = [
+  ['m', 1000],
+  ['cm', 900],
+  ['d', 500],
+  ['cd', 400],
+  ['c', 100],
+  ['xc', 90],
+  ['l', 50],
+  ['xl', 40],
+  ['x', 10],
+  ['ix', 9],
+  ['v', 5],
+  ['iv', 4],
+  ['i', 1],
+]
 
 function normalizeForComparison(text) {
-  return text.normalize('NFKC').replace(/\s+/gu, '')
+  return text.normalize('NFKC').toLowerCase().replace(/\s+/gu, '')
+}
+
+function continuesDecimalNumber(name, suffix) {
+  return /\d$/u.test(name) && /^\.\d/u.test(suffix)
+}
+
+function toRomanNumber(number) {
+  if (!Number.isInteger(number) || number < 1 || number > 3999) return ''
+  let roman = ''
+  for (const [symbol, value] of ROMAN_VALUES) {
+    roman += symbol.repeat(Math.floor(number / value))
+    number %= value
+  }
+  return roman
+}
+
+function alternateCourseNumber(number) {
+  const normalized = normalizeForComparison(number)
+  if (/^\d+$/u.test(normalized)) {
+    return String(Number(normalized)) === normalized ? toRomanNumber(Number(normalized)) : ''
+  }
+
+  let rest = normalized
+  let value = 0
+  for (const [symbol, amount] of ROMAN_VALUES) {
+    while (rest.startsWith(symbol)) {
+      value += amount
+      rest = rest.slice(symbol.length)
+    }
+  }
+  return toRomanNumber(value) === normalized ? String(value) : ''
+}
+
+function courseNameVariants(name) {
+  const trimmed = name.trim()
+  let variants = ['']
+  let end = 0
+  for (const match of trimmed.matchAll(COURSE_NUMBER)) {
+    const original = normalizeForComparison(match[0])
+    const alternate = alternateCourseNumber(match[0])
+    const prefix = normalizeForComparison(trimmed.slice(end, match.index))
+    const numbers = alternate ? [original, alternate] : [original]
+    variants = variants.flatMap((variant) => numbers.map((number) => variant + prefix + number))
+    end = match.index + match[0].length
+  }
+  const suffix = normalizeForComparison(trimmed.slice(end))
+  return [...new Set(variants.map((variant) => variant + suffix))]
 }
 
 function addCourseName(index, name, course) {
@@ -30,11 +101,17 @@ function indexCourseNames(database) {
   let maxLength = 0
 
   for (const course of database) {
-    const name = normalizeForComparison(course.科目名)
-    const alias = name.replace(/\([^()]*\)/gu, '')
-    addCourseName(fullNames, name, course)
-    if (alias && alias !== name) addCourseName(aliases, alias, course)
-    maxLength = Math.max(maxLength, name.length)
+    for (const name of courseNameVariants(course.科目名)) {
+      addCourseName(fullNames, name, course)
+      maxLength = Math.max(maxLength, name.length)
+    }
+    const alias = course.科目名.replace(/[(（][^()（）]*[)）]/gu, '')
+    if (alias !== course.科目名) {
+      for (const name of courseNameVariants(alias)) {
+        if (name) addCourseName(aliases, name, course)
+        maxLength = Math.max(maxLength, name.length)
+      }
+    }
   }
 
   return { fullNames, aliases, maxLength }
@@ -52,11 +129,17 @@ function findCourseName(words, start, { fullNames, aliases, maxLength }) {
 
     const exact = fullNames.get(name)
     const alias = aliases.get(name)
+    if (!exact && !alias) continue
+    // 空白で分かれた「1 ． 5」も，小数の途中で科目名と一致させない．
+    const suffix = normalizeForComparison(
+      `${words[end + 1]?.[0] ?? ''}${words[end + 2]?.[0] ?? ''}`,
+    )
+    if (continuesDecimalNumber(name, suffix)) continue
     if (exact) exactMatch = { courses: exact, next: end + 1 }
     if (alias) aliasMatch = { courses: alias, next: end + 1 }
   }
 
-  return exactMatch ?? aliasMatch
+  return (aliasMatch?.next ?? 0) > (exactMatch?.next ?? 0) ? aliasMatch : exactMatch
 }
 
 // 過去の修得科目を聞き返すときも、一覧の解析と同じ表記ゆれ・別名を扱う。
@@ -180,8 +263,24 @@ export function getGradeInfo(database, config, program, courseKey) {
 }
 
 function splitRecommendationKeywords(searchText) {
-  const words = (searchText ?? '').normalize('NFKC').split(/[,、・とや\s]+/u)
-  return [...new Set(words.filter(Boolean))]
+  const words = (searchText ?? '').split(/[,，、・･とや\s]+/u).filter(Boolean)
+  const keywords = new Map()
+  for (const word of words) {
+    // 科目名側には別表記があるため，検索語に番号が複数あるときは組み合わせを展開しない．
+    const variants =
+      [...word.matchAll(COURSE_NUMBER)].length > 1
+        ? [normalizeForComparison(word)]
+        : courseNameVariants(word).sort()
+    const numbered = variants.length > 1 || /\d$/u.test(variants[0])
+    keywords.set(variants.join('\0'), { variants, numbered })
+  }
+  return [...keywords.values()]
+}
+
+function matchesKeyword(text, { variants, numbered }) {
+  return variants.some((variant) =>
+    numbered ? includesCourseName(text, variant, false) : text.includes(variant),
+  )
 }
 
 export function recommendCourse(database, config, program, searchText, records) {
@@ -205,10 +304,13 @@ export function recommendCourse(database, config, program, searchText, records) 
     const course = getCourseContent(database, courseKey)
     if (!course) continue
 
-    const name = normalizeForComparison(course.科目名)
+    const names = courseNameVariants(course.科目名)
     const summary = normalizeForComparison(course.概要 ?? '')
+    const nameMatches = keywords.map((keyword) =>
+      names.some((name) => matchesKeyword(name, keyword)),
+    )
     const matchCount = keywords.filter(
-      (keyword) => name.includes(keyword) || summary.includes(keyword),
+      (keyword, index) => nameMatches[index] || matchesKeyword(summary, keyword),
     ).length
     if (matchCount === 0) continue
 
@@ -216,7 +318,7 @@ export function recommendCourse(database, config, program, searchText, records) 
       courseKey,
       course,
       matchCount,
-      matchesName: keywords.some((keyword) => name.includes(keyword)),
+      matchesName: nameMatches.some(Boolean),
     })
   }
 
@@ -247,6 +349,7 @@ function includesCourseName(question, name, omitParentheses) {
     // NFKC でローマ数字も英字になるため，IV の I などを拾わない．
     if (ALPHANUMERIC.test(name.at(-1)) && ALPHANUMERIC.test(next)) continue
     if (/^(?:\d|[IVXLCDM]+(?![A-Za-z0-9]))/iu.test(suffix)) continue
+    if (continuesDecimalNumber(name, suffix)) continue
     if (omitParentheses && next === '(') continue
     return true
   }
@@ -298,6 +401,22 @@ function readClassNumbers(question) {
 
 function chatReply(文, 表 = []) {
   return { 文, 表 }
+}
+
+function questionExamples(database, program) {
+  const example =
+    database.find((course) => course.科目名 === '知識情報処理特論') ??
+    database.find((course) => course.クラス == null)
+  const name = example?.科目名 ?? '科目名'
+  const goal = program === '大学院' ? '修了' : '卒業'
+  return [
+    `${name}の概要を教えて`,
+    `${name}の得点分布は？`,
+    '対話システムを学べる授業は？',
+    '今年の時間割を組んで',
+    'この時間割で大丈夫？',
+    `${goal}まであと何単位？`,
+  ]
 }
 
 function displayValue(value) {
@@ -371,19 +490,23 @@ function nameFromCourseKey(database, courseKey) {
   return courseDisplayName(course?.科目名 ?? String(courseKey.科目コード), courseKey.クラス)
 }
 
+function shortageTable(rows) {
+  return {
+    表題: '不足単位表',
+    列: ['区分', '必要単位', '修得単位（見込み）', '不足単位'],
+    行: rows.map(({ 区分, min_credits, 修得単位数, 不足単位数 }) => [
+      区分,
+      displayValue(min_credits),
+      修得単位数,
+      不足単位数,
+    ]),
+  }
+}
+
 function formatTimetableAnswer(database, result, checking) {
   const { 不足単位表, 追加候補の科目コードの一覧, 代替案 = [] } = result
   const tables = [
-    {
-      表題: '不足単位表',
-      列: ['区分', '必要単位', '修得単位（見込み）', '不足単位'],
-      行: 不足単位表.map(({ 区分, min_credits, 修得単位数, 不足単位数 }) => [
-        区分,
-        displayValue(min_credits),
-        修得単位数,
-        不足単位数,
-      ]),
-    },
+    shortageTable(不足単位表),
     {
       表題: '追加候補',
       列: ['科目名', '開講期間', '開講コマ'],
@@ -397,20 +520,21 @@ function formatTimetableAnswer(database, result, checking) {
       }),
     },
   ]
-  if (checking) {
-    tables.push({
-      表題: '代替案',
-      列: ['元の科目', '代替候補'],
-      行: 代替案.flatMap(({ 高難易度の科目, 代替候補の科目コードの一覧 }) => {
-        const original = nameFromCourseKey(database, 高難易度の科目)
-        return 代替候補の科目コードの一覧.map((key) => [original, nameFromCourseKey(database, key)])
-      }),
-    })
+  if (!checking) return chatReply('今年度の時間割案です．', tables)
+
+  const text = '現在の時間割の科目をすべて修得した場合の見込みです．'
+  const alternativeRows = 代替案.flatMap(({ 高難易度の科目, 代替候補の科目コードの一覧 }) => {
+    if (!代替候補の科目コードの一覧.length) return []
+    const original = nameFromCourseKey(database, 高難易度の科目)
+    return 代替候補の科目コードの一覧.map((key) => [original, nameFromCourseKey(database, key)])
+  })
+  if (!alternativeRows.length) {
+    return chatReply(`${text}\n代替候補となる科目はありません．`, tables)
   }
-  return chatReply(
-    checking ? '現在の時間割の科目をすべて修得した場合の見込みです．' : '今年度の時間割案です．',
-    tables,
-  )
+  return chatReply(text, [
+    ...tables,
+    { 表題: '代替案', 列: ['元の科目', '代替候補'], 行: alternativeRows },
+  ])
 }
 
 export function answerChat(
@@ -423,7 +547,19 @@ export function answerChat(
   records,
   manualCourses,
 ) {
-  const normalized = (question ?? '').normalize('NFKC').trim()
+  const input = (question ?? '').normalize('NFKC').trim()
+  const greeting = input.match(GREETING)?.[0]
+  const normalized = greeting ? input.slice(greeting.length).replace(GREETING_SEPARATOR, '') : input
+  if (greeting && !normalized) {
+    return chatReply(
+      `${greeting}．履修について，以下のような質問ができます．\n\n${questionExamples(
+        database,
+        program,
+      )
+        .map((example) => `・${example}`)
+        .join('\n')}`,
+    )
+  }
   const compact = normalizeForComparison(normalized)
   const mentioned = compact ? findMentionedCourses(database, compact) : []
   const showGrades = GRADE_QUESTION.test(compact)
@@ -444,7 +580,14 @@ export function answerChat(
   }
 
   const planning = PLAN_QUESTION.test(compact)
-  if (planning || CHECK_QUESTION.test(compact) || CHECK_CONTEXT_QUESTION.test(compact)) {
+  if (!planning && (SHORTAGE_QUESTION.test(compact) || SHORTAGE_CONTEXT_QUESTION.test(compact))) {
+    const { 不足単位表 } = getShortage(database, config, records, manualCourses)
+    return chatReply('現在の時間割の科目をすべて修得した場合の不足単位です．', [
+      shortageTable(不足単位表),
+    ])
+  }
+
+  if (planning || CHECK_QUESTION.test(compact)) {
     const planner = planning ? planTimetable : checkTimetable
     const result = planner(
       database,
@@ -483,8 +626,9 @@ export function answerChat(
     return chatReply('該当する科目を確認できませんでした．科目名を入力してください．')
   }
 
-  const goal = program === '大学院' ? '修了' : '卒業'
   return chatReply(
-    `「科目名の概要」「科目名の得点分布」「対話システムを学べる授業は？」「今年の時間割を組んで」「${goal}まであと何単位？」のように質問してください．`,
+    `${questionExamples(database, program)
+      .map((example) => `「${example}」`)
+      .join('')}のように質問してください．`,
   )
 }
