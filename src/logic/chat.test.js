@@ -31,9 +31,19 @@ mock.module('./courseData.js', {
 mock.module('./planner.js', {
   namedExports: { planTimetable: planTimetableMock, checkTimetable: checkTimetableMock },
 })
-const { parseCourseList, getCourseInfo, getGradeInfo, recommendCourse, answerChat } =
-  await import('./chat.js')
 const { getShortage } = await import('./credits.js')
+const getShortageMock = mock.fn(() => ({ 不足単位表: [] }))
+mock.module('./credits.js', {
+  namedExports: { getShortage: getShortageMock },
+})
+const {
+  parseCourseList,
+  getCourseListCandidates,
+  getCourseInfo,
+  getGradeInfo,
+  recommendCourse,
+  answerChat,
+} = await import('./chat.js')
 
 const course = (科目名, 科目コード, クラス = null) => Object.freeze({ 科目名, 科目コード, クラス })
 const key = (科目コード, クラス = null) => ({ 科目コード, クラス })
@@ -516,13 +526,15 @@ test('実DBで成績分布なしの科目も候補に残し，公開人数を難
   assert.deepEqual(getLabelMock.mock.calls.at(-1).arguments, [config, '大学院', 8, null])
 })
 
-test('インテリジェント情報工学科の実DBで正規化した部分一致をDB順に返す', () => {
+test('番号付き科目の推薦は科目名を優先し，概要で同じ番号に言及する科目も残す', () => {
   const catalog = readDatabase('intelligent')
-  const result = recommendCourse(catalog, {}, '学部', 'CプログラミングI', [])
-  assert.deepEqual(
-    result.map(({ 科目コード, クラス }) => ({ 科目コード, クラス })),
-    [key(11610090), key(11610091), key(11610201)],
-  )
+  for (const query of ['CプログラミングI', 'ｃプログラミング１']) {
+    const result = recommendCourse(catalog, {}, '学部', query, [])
+    assert.deepEqual(
+      result.map(({ 科目コード, クラス }) => ({ 科目コード, クラス })),
+      [key(11610090), key(11610091)],
+    )
+  }
 })
 
 test('情報システムデザイン学科の実DBで科目名を検索する', () => {
@@ -541,6 +553,191 @@ test('情報工学専攻の実DBで概要だけに含まれる語から検索す
 
 const ask = (catalog, question, program = '学部') =>
   answerChat(catalog, {}, program, program === '学部', question, {}, [], [])
+
+test('単独の挨拶に挨拶と実在科目・課程に合った質問例を返す', () => {
+  const catalog = [course('知識情報処理特論', 101)]
+  for (const greeting of [
+    'こんにちは',
+    'こんばんは',
+    'おはよう',
+    'おはようございます',
+    'はじめまして',
+  ]) {
+    const answer = ask(catalog, ` ${greeting}！ `, '大学院')
+    assert.ok(answer.文.startsWith(`${greeting}．`))
+    assert.match(answer.文, /知識情報処理特論の概要を教えて/u)
+    assert.match(answer.文, /この時間割で大丈夫？/u)
+    assert.match(answer.文, /修了まであと何単位？/u)
+    assert.deepEqual(answer.表, [])
+  }
+  assert.match(ask([course('線形代数学Ⅰ', 102)], 'こんにちは').文, /線形代数学Ⅰの概要/u)
+  assert.match(ask([], 'こんにちは').文, /卒業まであと何単位？/u)
+})
+
+test('挨拶に続く時間割の依頼・科目の質問・推薦を処理する', () => {
+  const catalog = [{ ...course('基礎演習', 101), 概要: '機械学習を扱います．' }]
+  for (const [question, table] of [
+    ['こんにちは．時間割を組んで', '追加候補'],
+    ['こんばんは、基礎演習の概要を教えて', '基本情報'],
+    ['はじめまして！機械学習を学べる授業はある？', '推薦科目'],
+  ]) {
+    assert.ok(ask(catalog, question).表.some(({ 表題 }) => 表題 === table))
+  }
+})
+
+test('実DBの科目を全半角・大小文字・算用数字・ローマ数字・空白の違いを越えて照合する', () => {
+  const catalog = readDatabase('intelligent')
+  for (const variant of [
+    'ＣプログラミングⅠ',
+    'CプログラミングⅠ',
+    'Cプログラミング1',
+    'cプログラミングⅠ',
+    'Ｃ プログラミング １',
+    'CプログラミングI',
+    'ｃ プログラミング ｉ',
+  ]) {
+    const answer = ask(catalog, `${variant}の概要は？`)
+    assert.ok(answer.文.startsWith('ＣプログラミングⅠ\n'))
+    assert.deepEqual(getCourseContentMock.mock.calls.at(-1).arguments, [catalog, key(11610090)])
+    assert.deepEqual(
+      parseCourseList(catalog, `1年春学期\n${variant}`).見つかった科目の科目コードの一覧,
+      [key(11610090)],
+    )
+    assert.deepEqual(
+      getCourseListCandidates(catalog, variant).map(({ 科目コード }) => 科目コード),
+      [11610090],
+    )
+  }
+})
+
+test('実DBの科目番号は小数や別の整数の途中では一致せず，句読点の直前では一致する', () => {
+  const catalog = readDatabase('intelligent')
+  for (const question of [
+    'Cプログラミング1.5の概要は？',
+    'Cプログラミング１．５の概要は？',
+    'Cプログラミング10の概要は？',
+  ]) {
+    const answer = ask(catalog, question)
+    assert.match(answer.文, /科目名を入力してください/u, question)
+    assert.deepEqual(answer.表, [], question)
+  }
+  for (const [question, table] of [
+    ['Cプログラミング1の概要は？', '基本情報'],
+    ['Cプログラミング１の概要は？', '基本情報'],
+    ['CプログラミングⅠの概要は？', '基本情報'],
+    ['cプログラミングiの概要は？', '基本情報'],
+    ['Cプログラミング1．概要を教えて', '基本情報'],
+    ['Cプログラミング1、成績分布を教えて', '得点分布'],
+  ]) {
+    const answer = ask(catalog, question)
+    assert.match(answer.文, /^ＣプログラミングⅠ\n/u, question)
+    assert.equal(answer.表[0].表題, table, question)
+  }
+})
+
+test('修得科目の一覧とクラス候補では小数を整数の科目番号として扱わない', () => {
+  const catalog = readDatabase('intelligent')
+  for (const name of ['Cプログラミング1.5', 'Cプログラミング１．５', 'Cプログラミング1 ． 5']) {
+    const result = parseCourseList(catalog, `1年春学期\n${name}`)
+    assert.deepEqual(result.見つかった科目の科目コードの一覧, [], name)
+    assert.deepEqual(result.クラスを選ぶ必要がある科目名の一覧, [], name)
+    assert.deepEqual(getCourseListCandidates(catalog, name), [], name)
+  }
+})
+
+test('推薦では概要の小数を整数で検索した科目番号の一致に数えない', () => {
+  const catalog = [
+    course('ＣプログラミングⅠ', 101),
+    { ...course('演習', 102), 概要: 'Cプログラミング１．５の資料を読む．' },
+    { ...course('実習', 103), 概要: 'Cプログラミング１．概要と資料を読む．' },
+  ]
+  const recommend = (query) =>
+    recommendCourse(catalog, {}, '学部', query, []).map(({ 科目コード }) => 科目コード)
+  assert.deepEqual(recommend('Cプログラミング1'), [101, 103])
+  assert.deepEqual(recommend('Cプログラミング1.5'), [102])
+})
+
+test('番号の表記ゆれを含むクラス指定・英語名・複数科目の一括入力を処理する', () => {
+  const catalog = [...readDatabase('infoEngineering'), course('Data Science II', 901)]
+  const name = '大学院特別講義 Ⅰ'
+  const input = `1年春学期\n${name} ｸﾗｽ ２，ＤＡＴＡ science 2\n通信工学特論２`
+  const parsed = parseCourseList(catalog, input)
+  assert.deepEqual(parsed.見つかった科目の科目コードの一覧, [
+    key(31600001, 2),
+    key(901),
+    key(31610007),
+  ])
+  assert.deepEqual(parsed.見つからなかった科目名の一覧, [])
+  assert.deepEqual(
+    getCourseListCandidates(catalog, name).map(({ クラス }) => クラス),
+    [1, 2, 3],
+  )
+  assert.match(
+    ask(catalog, `${name} ｸﾗｽ２の概要は？`, '大学院').文,
+    /^大学院特別講義１（クラス2）/u,
+  )
+})
+
+test('英単語の中のローマ数字風の綴りと番号を区別する', () => {
+  const catalog = [
+    course('Civil Engineering', 901),
+    course('I am a Scientist', 902),
+    course('JavaⅠ', 903),
+  ]
+  for (const [name, code] of [
+    ['ＣＩＶＩＬ engineering', 901],
+    ['i am a scientist', 902],
+    ['java 1', 903],
+  ]) {
+    assert.equal(getCourseListCandidates(catalog, name)[0]?.科目コード, code)
+  }
+  assert.deepEqual(getCourseListCandidates(catalog, '1 am a Scientist'), [])
+  assert.deepEqual(getCourseListCandidates(catalog, 'C1v1l Engineering'), [])
+})
+
+test('表記ゆれがあっても最長の一致を使い，I・II・IVと1・10を区別する', () => {
+  const catalog = [
+    course('演習', 900),
+    course('演習Ⅰ', 901),
+    course('演習Ⅱ', 902),
+    course('演習Ⅳ（応用）', 904),
+    course('演習１０', 910),
+  ]
+  for (const [variant, code] of [
+    ['演習 1', 901],
+    ['演習 ｉｉ', 902],
+    ['演習 4', 904],
+    ['演習 X', 910],
+  ]) {
+    ask(catalog, `${variant}の概要は？`)
+    assert.deepEqual(getCourseContentMock.mock.calls.at(-1).arguments, [catalog, key(code)])
+  }
+  assert.match(ask(catalog, '演習１１の概要は？').文, /科目名を入力してください/u)
+})
+
+test('異なる正式名が同じ比較結果になったら選択を保留する', () => {
+  const catalog = [course('Ｃ言語Ⅰ', 101), course('c言語１', 102)]
+  const answer = ask(catalog, 'C言語Iの概要は？')
+  assert.match(answer.文, /Ｃ言語Ⅰ\nc言語１/u)
+  assert.deepEqual(answer.表, [])
+  assert.deepEqual(
+    parseCourseList(catalog, '1年春学期\nC言語I').クラスを選ぶ必要がある科目名の一覧,
+    ['C言語I'],
+  )
+  assert.deepEqual(getCourseListCandidates(catalog, 'C言語I'), catalog)
+})
+
+test('全DBの正式名には表記ゆれによる別科目名の衝突がない', () => {
+  for (const department of ['intelligent', 'systemDesign', 'infoEngineering', 'doshisha']) {
+    const catalog = readDatabase(department)
+    if (department === 'intelligent' || department === 'systemDesign')
+      catalog.push(...readDatabase('doshisha'))
+    for (const name of new Set(catalog.map((course) => course.科目名))) {
+      const names = getCourseListCandidates(catalog, name).map((course) => course.科目名)
+      assert.deepEqual(new Set(names), new Set([name]), `${department} / ${name}`)
+    }
+  }
+})
 
 test('answerChatは授業概要の原文と基本情報・成績評価基準・教科書を返す', () => {
   const original = {
@@ -794,7 +991,7 @@ test('時間割確認を推薦より優先し，見込みと代替案を整形�
     config,
     '大学院',
     false,
-    '修了まであと何単位？ 機械学習を学べる授業はある？',
+    'この時間割で大丈夫？ 機械学習を学べる授業はある？',
     { 現在の学年: 2, 現在の時期: '9月' },
     records,
     manual,
@@ -825,13 +1022,13 @@ test('実際の不足単位計算が返す区分名と順序を時間割の回�
   const config = load(readFileSync(new URL('../config/intelligent.yaml', import.meta.url), 'utf8'))
   const records = [{ ...key(11610090), 修得状況: '修得' }]
   const { 不足単位表 } = getShortage(catalog, config, records, [])
-  checkTimetableMock.mock.mockImplementationOnce(() => ({
-    不足単位表,
-    追加候補の科目コードの一覧: [],
-    代替案: [],
-  }))
+  getShortageMock.mock.mockImplementationOnce(getShortage)
 
   const { 表 } = answerChat(catalog, config, '学部', true, '卒業まであと何単位？', {}, records, [])
+  assert.deepEqual(
+    表.map(({ 表題 }) => 表題),
+    ['不足単位表'],
+  )
   const categories = 表[0].行.map(([category]) => category)
   assert.deepEqual(
     categories,
@@ -928,12 +1125,70 @@ test('科目名の前後に続く英数字を照合し，括弧省略でも同�
   assert.deepEqual(getCourseContentMock.mock.calls.at(-1).arguments, [catalog, key(101)])
 })
 
-test('不足や大丈夫だけでは時間割確認を呼ばない', () => {
+test('学業の単位と無関係な不足や大丈夫では時間割確認も不足単位の計算も呼ばない', () => {
   const before = checkTimetableMock.mock.callCount()
-  for (const question of ['データ不足とは？', '知識が足りません', '大丈夫ですか？']) {
+  const shortageBefore = getShortageMock.mock.callCount()
+  for (const question of [
+    'データ不足とは？',
+    '知識が足りません',
+    '資料は足りる？',
+    '大丈夫ですか？',
+    'メールを確認して',
+  ]) {
     assert.match(ask([], question).文, /のように質問してください/u)
   }
   assert.equal(checkTimetableMock.mock.callCount(), before)
+  assert.equal(getShortageMock.mock.callCount(), shortageBefore)
+})
+
+test('単独の「足りる？」は学部・大学院で不足単位表だけを返す', () => {
+  const before = getShortageMock.mock.callCount()
+  for (const program of ['学部', '大学院']) {
+    for (const question of ['足りる？', 'こんにちは．足りる？']) {
+      const answer = ask([], question, program)
+      assert.deepEqual(
+        answer.表.map(({ 表題 }) => 表題),
+        ['不足単位表'],
+      )
+    }
+  }
+  assert.equal(getShortageMock.mock.callCount(), before + 4)
+})
+
+test('単独の「確認して」と時間割を指定した確認はcheckTimetableに渡す', () => {
+  const before = checkTimetableMock.mock.callCount()
+  for (const question of ['確認して', 'こんばんは．確認して。', 'この時間割で大丈夫？']) {
+    const answer = ask([], question)
+    assert.deepEqual(
+      answer.表.map(({ 表題 }) => 表題),
+      ['不足単位表', '追加候補'],
+    )
+  }
+  assert.equal(checkTimetableMock.mock.callCount(), before + 3)
+})
+
+test('時間割作成，不足単位，時間割確認の判定を仕様書の順に行う', () => {
+  const shortageBefore = getShortageMock.mock.callCount()
+  const checkBefore = checkTimetableMock.mock.callCount()
+  const planBefore = planTimetableMock.mock.callCount()
+  const mixed = 'この時間割で大丈夫？ 卒業まであと何単位必要？'
+  assert.deepEqual(
+    ask([], mixed).表.map(({ 表題 }) => 表題),
+    ['不足単位表'],
+  )
+  assert.match(ask([], `${mixed} 時間割を組んで`).文, /時間割案/u)
+  assert.equal(getShortageMock.mock.callCount(), shortageBefore + 1)
+  assert.equal(planTimetableMock.mock.callCount(), planBefore + 1)
+  assert.equal(checkTimetableMock.mock.callCount(), checkBefore)
+})
+
+test('「大丈夫？」を含む実在科目の成績の質問は時間割確認に振り分けない', () => {
+  const catalog = readDatabase('infoEngineering')
+  const times = checkTimetableMock.mock.callCount()
+  const answer = ask(catalog, '知識情報処理特論の成績は大丈夫？', '大学院')
+  assert.match(answer.文, /^知識情報処理特論\n/u)
+  assert.equal(answer.表[0].表題, '得点分布')
+  assert.equal(checkTimetableMock.mock.callCount(), times)
 })
 
 test('知識が足りないという前置きを除いて学習内容を推薦する', () => {
@@ -948,22 +1203,80 @@ test('知識が足りないという前置きを除いて学習内容を推薦�
   assert.equal(checkTimetableMock.mock.callCount(), before)
 })
 
-test('単位数や修了要件，時間割に結びつく表現では時間割確認を呼ぶ', () => {
-  const before = checkTimetableMock.mock.callCount()
-  for (const question of [
-    '卒業まで単位が足りない？',
-    'この時間割で大丈夫？',
-    '修了要件に足りない？',
-    '不足している単位はある？',
-  ]) {
-    const response = ask([], question)
-    assert.match(response.文, /修得した場合の見込み/u)
+test('学部と大学院の不足単位の質問はgetShortageだけを呼び，不足単位表だけを返す', () => {
+  const catalog = [course('基礎演習', 101)]
+  const config = {}
+  const records = [{ ...key(101), 修得状況: '履修中' }]
+  const manual = [{ 科目名: '手入力科目', 修得状況: '修得' }]
+  const shortageBefore = getShortageMock.mock.callCount()
+  const planBefore = planTimetableMock.mock.callCount()
+  const checkBefore = checkTimetableMock.mock.callCount()
+  const questions = [
+    ['学部', '卒業まであと何単位？'],
+    ['学部', '卒業まであと何単位必要？'],
+    ['大学院', '修了まであと何単位？'],
+    ['大学院', 'あと何単位？'],
+    ['学部', '単位は足りる？'],
+    ['学部', '卒業できる？'],
+    ['大学院', '修了できる？'],
+    ['学部', '卒業まで単位が足りない？'],
+    ['大学院', '修了要件に足りない？'],
+    ['学部', '不足している単位はある？'],
+  ]
+  for (const [program, question] of questions) {
+    getShortageMock.mock.mockImplementationOnce(() => ({
+      不足単位表: [{ 区分: '合計', min_credits: 30, 修得単位数: 26, 不足単位数: 4 }],
+    }))
+    const response = answerChat(
+      catalog,
+      config,
+      program,
+      program === '学部',
+      question,
+      {},
+      records,
+      manual,
+    )
+    assert.deepEqual(getShortageMock.mock.calls.at(-1).arguments, [
+      catalog,
+      config,
+      records,
+      manual,
+    ])
+    assert.deepEqual(Object.keys(response), ['文', '表'])
     assert.deepEqual(
-      response.表.map(({ 行 }) => 行),
-      [[], [], []],
+      response.表.map(({ 表題 }) => 表題),
+      ['不足単位表'],
+    )
+    assert.deepEqual(response.表[0].行, [['合計', 30, 26, 4]])
+  }
+  assert.equal(getShortageMock.mock.callCount(), shortageBefore + questions.length)
+  assert.equal(planTimetableMock.mock.callCount(), planBefore)
+  assert.equal(checkTimetableMock.mock.callCount(), checkBefore)
+})
+
+test('時間割の確認で代替候補が0件なら文で伝え，空の代替案表を返さない', () => {
+  const catalog = [course('基礎演習', 101)]
+  const checkBefore = checkTimetableMock.mock.callCount()
+  const shortageBefore = getShortageMock.mock.callCount()
+  for (const [question, alternatives] of [
+    ['この時間割で大丈夫？', []],
+    ['時間割を確認して', [{ 高難易度の科目: key(101), 代替候補の科目コードの一覧: [] }]],
+  ]) {
+    checkTimetableMock.mock.mockImplementationOnce(() => ({
+      不足単位表: [],
+      追加候補の科目コードの一覧: [],
+      代替案: alternatives,
+    }))
+    const response = ask(catalog, question)
+    assert.match(response.文, /代替候補となる科目はありません．/u)
+    assert.deepEqual(
+      response.表.map(({ 表題 }) => 表題),
+      ['不足単位表', '追加候補'],
     )
   }
-  assert.equal(checkTimetableMock.mock.callCount(), before + 4)
+  assert.equal(checkTimetableMock.mock.callCount(), checkBefore + 2)
+  assert.equal(getShortageMock.mock.callCount(), shortageBefore)
 })
 
 test('表示項目についての質問は，科目名が不明なら聞き返す', () => {
