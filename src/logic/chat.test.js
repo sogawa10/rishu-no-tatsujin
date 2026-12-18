@@ -996,7 +996,7 @@ test('月曜から土曜までを認識し，planTimetableの第9引数に渡す
     assert.equal(args.length, 9, question)
     assert.equal(args[8], day, question)
     assert.match(response.文, new RegExp(`^${day}曜日を空ける`), question)
-    assert.doesNotMatch(response.文, /外せない|残ることがあります/u, question)
+    assert.doesNotMatch(response.文, /外せ|残ることがあります/u, question)
     assert.match(response.文, /追加・除外する科目はありません/u, question)
     assert.deepEqual(
       response.表.map(({ 表題 }) => 表題),
@@ -1005,6 +1005,14 @@ test('月曜から土曜までを認識し，planTimetableの第9引数に渡す
     assert.deepEqual(response.時間割案, { 追加する科目の一覧: [], 外す科目の一覧: [] })
   }
   assert.equal(checkTimetableMock.mock.callCount(), checkBefore)
+})
+
+test('曜日を空けた時間割を組む表現でも指定曜日をplannerに渡す', () => {
+  for (const question of ['金曜日を空けた時間割を組んで', '金曜を空けるように組んで']) {
+    const response = ask([], question)
+    assert.match(response.文, /^金曜日を空けるための時間割案/u, question)
+    assert.equal(planTimetableMock.mock.calls.at(-1).arguments[8], '金', question)
+  }
 })
 
 test('複数曜日や日曜の依頼では，通常の時間割作成にも振り分けない', () => {
@@ -1021,6 +1029,8 @@ test('複数曜日や日曜の依頼では，通常の時間割作成にも振�
     '木曜日を空けて、金曜日もお願い！',
     '月曜か水曜を空けて',
     '木曜または金曜のどちらかを空けて',
+    '金曜と土曜を空けた時間割を組んで',
+    '日曜日を空けるように組んで',
   ]) {
     const response = ask([], question)
     assert.match(response.文, /月曜日から土曜日の中で1つだけ/u, question)
@@ -1037,8 +1047,22 @@ test('曜日を空けることを否定した場合は時間割案の作成を�
     '木曜を空けてもらいたくありません',
     '木曜日は空けないでください',
     '木曜を休みにしたいわけではない',
+    '金曜を空けたくない',
+    '金曜を空けたくはありません',
+    '金曜を空ける必要がない',
+    '金曜を空けるな',
   ]) {
     const response = ask([], question)
+    assert.equal(response.時間割案, null, question)
+  }
+  assert.equal(planTimetableMock.mock.callCount(), planBefore)
+})
+
+test('月や日付の指定を曜日の指定として扱わない', () => {
+  const planBefore = planTimetableMock.mock.callCount()
+  for (const question of ['今日を空けて', '4月を空けて', '１２日を空けるように組んで']) {
+    const response = ask([], question)
+    assert.doesNotMatch(response.文, /曜日を空けるための時間割案|月曜日から土曜日の中で1つ/u)
     assert.equal(response.時間割案, null, question)
   }
   assert.equal(planTimetableMock.mock.callCount(), planBefore)
@@ -1085,7 +1109,10 @@ test('曜日指定の回答はDB科目と手入力科目を外す案を表示し
     records,
     manual,
   )
-  assert.match(response.文, /外せない科目があります．線形代数学Ⅰ、手入力の必修/u)
+  assert.equal(
+    response.文.split('\n')[1],
+    '次の科目は必修または登録必須の区分のため外せません：線形代数学Ⅰ，手入力の必修',
+  )
   assert.deepEqual(
     response.表.map(({ 表題 }) => 表題),
     ['外す科目', '追加候補'],

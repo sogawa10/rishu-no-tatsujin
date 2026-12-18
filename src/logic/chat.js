@@ -6,9 +6,9 @@ const UNDERGRADUATE_GRADES = ['A', 'B', 'C', 'D', 'F']
 const GRADUATE_GRADES = ['A+', 'A', 'B+', 'B', 'C+', 'C', 'F']
 const GRADE_QUESTION = /得点分布|成績|難しい|難しさ|難易度|楽単/u
 const FREE_DAY_REQUEST =
-  /(?<![\d今来先毎翌当])([月火水木金土日](?:曜日?)?(?:(?:[,、・/とやか~〜-]|から|または|もしくは)?[月火水木金土日](?:曜日?)?)*)(?:まで|の両方|のどちらか)?(?:を|は|も)?(?:[空開]け(?:て|たい|られる)|休みに(?:して|したい))/gu
+  /(?<![\d今来先毎翌当])([月火水木金土日](?:曜日?)?(?:(?:[,、・/とやか~〜-]|から|または|もしくは)?[月火水木金土日](?:曜日?)?)*)(?:まで|の両方|のどちらか)?(?:を|は|も)?(?:[空開]け(?:て|たい|た|る|られる)|休みに(?:して|したい))/gu
 const FREE_DAY_NEGATION =
-  /^(?:[ほ欲]しくは?|もらいたくは?|(?:わけ|訳)では|必要は)(?:ない|ありません)/u
+  /^(?:(?:[ほ欲]しく|もらいたく|く)は?|(?:わけ|訳)では|(?:必要|つもり)[はが])(?:ない|ありません)|^な(?:[。.!?、,]|$)/u
 const ANOTHER_FREE_DAY = /[,、。]([月火水木金土日])(?:曜日?)?も(?:お願い(?:します)?)?[。.!?]*$/u
 const PLAN_QUESTION = /時間割(?:の?案)?を?(?:組んで|作って|組みたい|作りたい|提案して)/u
 const CHECK_QUESTION =
@@ -546,7 +546,7 @@ function formatTimetableAnswer(database, result, checking, freeDay) {
     if (!Array.isArray(keptNames)) {
       lines.push('必修科目や登録必須の科目は外せないため，指定した曜日に残ることがあります．')
     } else if (keptNames.length) {
-      lines.push(`必修または登録必須のため，外せない科目があります．${keptNames.join('、')}`)
+      lines.push(`次の科目は必修または登録必須の区分のため外せません：${keptNames.join('，')}`)
     }
     tables.push({
       表題: '外す科目',
