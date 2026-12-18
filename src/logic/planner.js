@@ -83,25 +83,31 @@ function isRequired(config, course) {
   return course.科目区分1 === '必修' || isMustRegister(config.requirements, course)
 }
 
-// 空ける曜日 day に登録されている，対象の学期の時間割（現在の学年・履修中）の科目のうち，必修以外の科目．
-// 外す科目は { 科目コード, クラス, 学期 } で表す．データベースにない科目は，科目コード・クラスを null とし，科目名で表す
-function getRemovedCourses(database, config, records, manualCourses, currentYear, terms, day) {
+// 空ける曜日 day に登録されている，対象の学期の時間割（現在の学年・履修中）の科目を，
+// 外す科目（必修と登録必須の区分の科目以外）と外せない科目（必修と登録必須の区分の科目）に分ける．
+// 外す科目は { 科目コード, クラス, 学期 } で表す．データベースにない科目は，科目コード・クラスを null とし，科目名で表す．
+// 外せない科目は科目名で表す（データベースにない科目も含む．同じ科目名は1つにまとめる）
+function splitDayCourses(database, config, records, manualCourses, currentYear, terms, day) {
   const inTimetable = (row) =>
     row.学年 === currentYear && terms.includes(row.学期) && row.修得状況 === '履修中'
 
   const removed = []
+  const keptNames = []
+  const keep = (name) => {
+    if (!keptNames.includes(name)) keptNames.push(name)
+  }
   for (const record of records.filter(inTimetable)) {
     const content = getCourseContent(database, record)
-    if (!content || isRequired(config, content)) continue
-    if (!(content.開講コマ ?? []).some(([d]) => d === day)) continue
-    removed.push({ ...toCodeObject(record), 学期: record.学期 })
+    if (!content || !(content.開講コマ ?? []).some(([d]) => d === day)) continue
+    if (isRequired(config, content)) keep(content.科目名)
+    else removed.push({ ...toCodeObject(record), 学期: record.学期 })
   }
   for (const manual of manualCourses.filter(inTimetable)) {
-    if (isRequired(config, manual)) continue
     if (!(manual.開講曜日 ?? []).includes(day)) continue
-    removed.push({ 科目コード: null, クラス: null, 科目名: manual.科目名, 学期: manual.学期 })
+    if (isRequired(config, manual)) keep(manual.科目名)
+    else removed.push({ 科目コード: null, クラス: null, 科目名: manual.科目名, 学期: manual.学期 })
   }
-  return removed
+  return { removed, keptNames }
 }
 
 // 外す科目を除いた履修状況とデータベースにない科目
@@ -316,7 +322,8 @@ function findAlternatives(
 }
 
 // records と manualCourses は store の履修状況とデータベースにない科目（すべて）．
-// freeDay は空ける曜日（"月"〜"土"）．空ける曜日がない場合は null（省略可）
+// freeDay は空ける曜日（"月"〜"土"）．空ける曜日がない場合は null（省略可）で，
+// 外す科目の一覧と外せない科目名の一覧はどちらも空の一覧になる
 export function planTimetable(
   database,
   config,
@@ -330,11 +337,11 @@ export function planTimetable(
 ) {
   const { 不足単位表 } = getShortage(database, config, records, manualCourses)
 
-  // 空ける曜日がある場合は，その曜日の必修以外の科目を外したものとして追加候補を選ぶ
-  const removed =
+  // 空ける曜日がある場合は，その曜日の必修と登録必須の区分の科目以外を外したものとして追加候補を選ぶ
+  const { removed, keptNames } =
     freeDay == null
-      ? []
-      : getRemovedCourses(
+      ? { removed: [], keptNames: [] }
+      : splitDayCourses(
           database,
           config,
           records,
@@ -355,7 +362,12 @@ export function planTimetable(
     currentTerm,
     freeDay,
   )
-  return { 不足単位表, 追加候補の科目コードの一覧: candidates, 外す科目の一覧: removed }
+  return {
+    不足単位表,
+    追加候補の科目コードの一覧: candidates,
+    外す科目の一覧: removed,
+    外せない科目名の一覧: keptNames,
+  }
 }
 
 // 不足単位表は，時間割の科目（履修中）をすべて修得した場合の見込み
