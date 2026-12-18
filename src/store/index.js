@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { answerChat, getCourseListCandidates, parseCourseList } from '../logic/chat.js'
-import { isSameCourse, loadData, toCodeObject } from '../logic/courseData.js'
+import { getCourseContent, isSameCourse, loadData, toCodeObject } from '../logic/courseData.js'
+import * as planner from '../logic/planner.js'
 import { canAddCourse } from '../logic/timetable.js'
 
 const storageKey = 'rishu-no-tatsujin'
@@ -12,6 +13,8 @@ const finalYears = new Map([
 ])
 const weekdays = ['月', '火', '水', '木', '金', '土']
 const courseDays = [...weekdays, '集中', 'インターネット']
+const planRegistrationRequest =
+  /^(?:(?:この|その)?(?:時間割)?案(?:で|を)|これで)?(?:時間割に)?登録(?:して(?:ください|くれる)?|を?お願いします|する)?[。．.!！?？]*$/u
 
 function isValidYear(program, year) {
   return Number.isInteger(year) && year >= 1 && year <= finalYears.get(program)
@@ -66,8 +69,42 @@ function pastCoursesPrompt(meta) {
   )
 }
 
-function systemMessage(文, 表 = [], 入力欄 = null) {
-  return { 送信者: 'システム', 内容: { 文, 表, 入力欄 } }
+function systemMessage(文, 表 = [], 入力欄 = null, 時間割案 = null) {
+  return { 送信者: 'システム', 内容: { 文, 表, 入力欄, 時間割案 } }
+}
+
+function isTimetablePlan(plan) {
+  const additions = plan?.追加する科目の一覧
+  const removals = plan?.外す科目の一覧
+  return (
+    Array.isArray(additions) &&
+    additions.every((course) => isTerm(course?.学期) && courseReference(course)) &&
+    Array.isArray(removals) &&
+    removals.every(
+      (course) =>
+        isTerm(course?.学期) && (courseReference(course) || typeof course.科目名 === 'string'),
+    )
+  )
+}
+
+function restoreMessages(messages) {
+  if (!Array.isArray(messages)) return []
+  return messages
+    .filter(
+      (message) =>
+        ['システム', 'ユーザー'].includes(message?.送信者) &&
+        message.内容 &&
+        (typeof message.内容.文 === 'string' || message.内容.文 === null),
+    )
+    .map(({ 送信者, 内容: { 文, 表, 入力欄, 時間割案 } }) => ({
+      送信者,
+      内容: {
+        文,
+        表: Array.isArray(表) ? 表 : [],
+        入力欄: 入力欄 ?? null,
+        時間割案: isTimetablePlan(時間割案) ? 時間割案 : null,
+      },
+    }))
 }
 
 function isValidMeta(meta) {
@@ -133,14 +170,14 @@ function readStoredState() {
     ) {
       return null
     }
-    return { meta, records, manualCourses }
+    return { meta, records, manualCourses, messages: restoreMessages(saved.messages) }
   } catch {
     return null
   }
 }
 
-function serializeState({ meta, records, manualCourses }) {
-  return JSON.stringify({ meta, records, manualCourses })
+function serializeState({ meta, records, manualCourses, messages }) {
+  return JSON.stringify({ meta, records, manualCourses, messages })
 }
 
 function subscribeToStorage(store) {
@@ -179,6 +216,41 @@ function registrationResult(store, term, course) {
   )
 }
 
+function registerRequiredCourses(store, intro = '') {
+  // planner 側の関数が取り込まれるまでは、入力完了と学期更新を通常どおり続ける。
+  const getRequiredCourses = Reflect.get(planner, 'getRequiredCourses')
+  if (!getRequiredCourses) {
+    if (intro) store.messages.push(systemMessage(intro))
+    return
+  }
+
+  const { データベース, 設定ファイル, 課程, 配当年次の有無 } = store.courseData
+  const year = store.meta.現在の学年
+  const { 登録する科目の一覧, 自分で登録が必要な必修の科目名の一覧 } = getRequiredCourses(
+    データベース,
+    設定ファイル,
+    課程,
+    配当年次の有無,
+    store.records,
+    store.manualCourses,
+    year,
+    store.meta.現在の時期,
+  )
+  const previousCount = store.records.length
+  for (const course of 登録する科目の一覧) {
+    store.addCourse(course.学期, course)
+  }
+
+  const addedCount = store.records.length - previousCount
+  let message = `${intro}${year}年の必修科目を${addedCount}件，時間割に登録しました．`
+  if (自分で登録が必要な必修の科目名の一覧.length) {
+    message +=
+      `\n${自分で登録が必要な必修の科目名の一覧.join('、')}は，` +
+      '「集中・インターネット」欄から自分のクラスを登録してください．'
+  }
+  store.messages.push(systemMessage(message))
+}
+
 export const useStore = defineStore('main', {
   state: () => ({
     meta: null,
@@ -208,7 +280,7 @@ export const useStore = defineStore('main', {
 
       this.messages.push({
         送信者: 'ユーザー',
-        内容: { 文: input, 表: [], 入力欄: null },
+        内容: { 文: input, 表: [], 入力欄: null, 時間割案: null },
       })
       if (this.meta.修得済み科目の入力状況 === '完了') {
         this.handleQuestion(input)
@@ -288,16 +360,34 @@ export const useStore = defineStore('main', {
     },
 
     finishPastCourses() {
-      if (this.meta?.修得済み科目の入力状況 === '入力中') {
+      if (this.meta?.修得済み科目の入力状況 !== '入力中') return
+      this.$patch(() => {
         this.meta.修得済み科目の入力状況 = '完了'
-      }
+        registerRequiredCourses(this, '入力ありがとうございます．')
+      })
     },
 
     handleQuestion(input) {
       if (!this.courseData) return
 
+      if (planRegistrationRequest.test((input ?? '').normalize('NFKC').replace(/\s+/gu, ''))) {
+        const latest = this.messages.findLast((message) => message.内容.時間割案)
+        if (latest) {
+          this.registerPlan(latest.内容.時間割案)
+        } else {
+          this.messages.push(
+            systemMessage('登録できる時間割案がありません．先に時間割案の作成を依頼してください．'),
+          )
+        }
+        return
+      }
+
       const { データベース, 設定ファイル, 課程, 配当年次の有無 } = this.courseData
-      const { 文, 表 } = answerChat(
+      const {
+        文,
+        表,
+        時間割案 = null,
+      } = answerChat(
         データベース,
         設定ファイル,
         課程,
@@ -307,7 +397,36 @@ export const useStore = defineStore('main', {
         this.records,
         this.manualCourses,
       )
-      this.messages.push(systemMessage(文, 表))
+      this.messages.push(systemMessage(文, 表, null, isTimetablePlan(時間割案) ? 時間割案 : null))
+    },
+
+    registerPlan(plan) {
+      if (!this.meta || !isTimetablePlan(plan)) return
+      const { データベース } = this.courseData
+
+      this.$patch((state) => {
+        const beforeRemoval = state.records.length + state.manualCourses.length
+        for (const course of plan.外す科目の一覧) {
+          this.removeCourse(course.学期, course.科目コード == null ? course.科目名 : course)
+        }
+        const removedCount = beforeRemoval - state.records.length - state.manualCourses.length
+
+        const beforeAddition = state.records.length
+        const failures = []
+        for (const course of plan.追加する科目の一覧) {
+          const result = this.addCourse(course.学期, course)
+          if (result === 'できる') continue
+          const content = getCourseContent(データベース, course, ['科目名'])
+          const name = content?.科目名 ?? `科目コード${course.科目コード}`
+          failures.push(`${name}：${result ?? 'データベースに見つかりません'}`)
+        }
+
+        const addedCount = state.records.length - beforeAddition
+        const lines = [`${addedCount}件を時間割に登録しました．`]
+        if (removedCount) lines.push(`${removedCount}件を時間割から外しました．`)
+        if (failures.length) lines.push('登録できなかった科目', ...failures)
+        state.messages.push(systemMessage(lines.join('\n')))
+      })
     },
 
     addManualCourse(input) {
@@ -379,6 +498,7 @@ export const useStore = defineStore('main', {
       const index = removalList.findIndex(
         (row) =>
           sameTerm(row, year, term) &&
+          row.修得状況 === '履修中' &&
           (reference ? isSameCourse(row, reference) : row.科目名 === course),
       )
       if (index !== -1) removalList.splice(index, 1)
@@ -409,6 +529,7 @@ export const useStore = defineStore('main', {
         for (const row of courses) row.修得状況 = grades.get(resultKey(row))
         meta.現在の学年 = term === '春' ? year : year + 1
         meta.現在の時期 = term === '春' ? '9月' : '4月'
+        if (term === '秋') registerRequiredCourses(this)
       })
     },
 
@@ -417,12 +538,12 @@ export const useStore = defineStore('main', {
       if (!saved) return false
 
       const courseData = loadData(saved.meta.所属)
-      const messages =
-        saved.meta.修得済み科目の入力状況 === '入力中'
-          ? [systemMessage(pastCoursesPrompt(saved.meta))]
-          : []
+      const { meta, messages } = saved
+      if (meta.修得済み科目の入力状況 === '入力中' && messages.length === 0) {
+        messages.push(systemMessage(pastCoursesPrompt(meta)))
+      }
       this.$patch((state) => {
-        Object.assign(state, saved, { courseData, messages })
+        Object.assign(state, saved, { courseData })
       })
       subscribeToStorage(this)
       return true
