@@ -78,6 +78,57 @@ function getTotalShortage(database, config, records, manualCourses) {
   return getShortage(database, config, records, manualCourses)['卒業・修了までの不足単位数']
 }
 
+// 曜日を空けるときに外さない科目：科目区分1が必修の科目と，登録必須の区分の科目
+function isRequired(config, course) {
+  return course.科目区分1 === '必修' || isMustRegister(config.requirements, course)
+}
+
+// 空ける曜日 day に登録されている，対象の学期の時間割（現在の学年・履修中）の科目を，
+// 外す科目（必修と登録必須の区分の科目以外）と外せない科目（必修と登録必須の区分の科目）に分ける．
+// 外す科目は { 科目コード, クラス, 学期 } で表す．データベースにない科目は，科目コード・クラスを null とし，科目名で表す．
+// 外せない科目は科目名で表す（データベースにない科目も含む．同じ科目名は1つにまとめる）
+function splitDayCourses(database, config, records, manualCourses, currentYear, terms, day) {
+  const inTimetable = (row) =>
+    row.学年 === currentYear && terms.includes(row.学期) && row.修得状況 === '履修中'
+
+  const removed = []
+  const keptNames = []
+  const keep = (name) => {
+    if (!keptNames.includes(name)) keptNames.push(name)
+  }
+  for (const record of records.filter(inTimetable)) {
+    const content = getCourseContent(database, record)
+    if (!content || !(content.開講コマ ?? []).some(([d]) => d === day)) continue
+    if (isRequired(config, content)) keep(content.科目名)
+    else removed.push({ ...toCodeObject(record), 学期: record.学期 })
+  }
+  for (const manual of manualCourses.filter(inTimetable)) {
+    if (!(manual.開講曜日 ?? []).includes(day)) continue
+    if (isRequired(config, manual)) keep(manual.科目名)
+    else removed.push({ 科目コード: null, クラス: null, 科目名: manual.科目名, 学期: manual.学期 })
+  }
+  return { removed, keptNames }
+}
+
+// 外す科目を除いた履修状況とデータベースにない科目
+function withoutRemoved(records, manualCourses, removed, currentYear) {
+  const isRemoved = (row) =>
+    row.学年 === currentYear &&
+    removed.some(
+      (course) =>
+        course.学期 === row.学期 &&
+        (course.科目コード == null
+          ? row.科目コード == null && course.科目名 === row.科目名
+          : isSameCourse(course, row)),
+    )
+  return {
+    records: records.filter((record) => !(record.修得状況 === '履修中' && isRemoved(record))),
+    manualCourses: manualCourses.filter(
+      (manual) => !(manual.修得状況 === '履修中' && isRemoved(manual)),
+    ),
+  }
+}
+
 // 学期 term の空きコマに入る追加候補を選ぶ．
 // records と manualCourses は store の履修状況とデータベースにない科目（すべて）．
 // shortageTable は getShortage の不足単位表，freeSlots は getFreeSlots の空きコマの一覧．
@@ -107,14 +158,17 @@ export function getCandidateCourses(
   }
 
   // 2. 未修得で時間割に含まれず，配当年次が現在の学年以下の科目に絞る
+  // （週2回以上の科目は，開講コマのすべてが空きコマの一覧にあるものだけにする）
   // 3. ラベルを求め，4. の並べ方に使う情報をまとめる
   const taken = getTakenCodes(records, manualCourses)
+  const freeSlotKeys = freeSlots.map((slot) => `${slot.開講曜日}-${slot.開講講時}`)
   const totalShortage = shortageTable[shortageTable.length - 1].不足単位数
   const courses = []
   for (const code of codes) {
     if (taken.has(code.科目コード)) continue
     const content = getCourseContent(database, code)
     if (hasAssignedYear && content.配当年次 > currentYear) continue
+    if (!getSlotKeys(content).every((key) => freeSlotKeys.includes(key))) continue
 
     const mustRegister =
       hasAssignedYear &&
@@ -174,7 +228,8 @@ export function getCandidateCourses(
 }
 
 // 対象の学期ごとに空きコマを求め，追加候補を選ぶ．
-// 秋学期は，春学期に選んだ候補も時間割に入れたものとして求める（年間の登録上限と不足単位数を合わせるため）
+// 秋学期は，春学期に選んだ候補も時間割に入れたものとして求める（年間の登録上限と不足単位数を合わせるため）．
+// 空ける曜日 day がある場合は，その曜日のコマを空きコマから除く（外す科目は呼ぶ側で除いておく）
 function pickCandidates(
   database,
   config,
@@ -184,12 +239,15 @@ function pickCandidates(
   manualCourses,
   currentYear,
   currentTerm,
+  day = null,
 ) {
   let working = records
   const picked = []
   for (const term of getTargetTerms(currentTerm)) {
     const timetable = getTermTimetable(working, manualCourses, currentYear, term)
-    const freeSlots = getFreeSlots(database, timetable.records, timetable.manualCourses)
+    const freeSlots = getFreeSlots(database, timetable.records, timetable.manualCourses).filter(
+      (slot) => slot.開講曜日 !== day,
+    )
     const { 不足単位表 } = getShortage(database, config, working, manualCourses)
     const codes = getCandidateCourses(
       database,
@@ -263,7 +321,9 @@ function findAlternatives(
   return alternatives
 }
 
-// records と manualCourses は store の履修状況とデータベースにない科目（すべて）
+// records と manualCourses は store の履修状況とデータベースにない科目（すべて）．
+// freeDay は空ける曜日（"月"〜"土"）．空ける曜日がない場合は null（省略可）で，
+// 外す科目の一覧と外せない科目名の一覧はどちらも空の一覧になる
 export function planTimetable(
   database,
   config,
@@ -273,19 +333,41 @@ export function planTimetable(
   manualCourses,
   currentYear,
   currentTerm,
+  freeDay = null,
 ) {
   const { 不足単位表 } = getShortage(database, config, records, manualCourses)
+
+  // 空ける曜日がある場合は，その曜日の必修と登録必須の区分の科目以外を外したものとして追加候補を選ぶ
+  const { removed, keptNames } =
+    freeDay == null
+      ? { removed: [], keptNames: [] }
+      : splitDayCourses(
+          database,
+          config,
+          records,
+          manualCourses,
+          currentYear,
+          getTargetTerms(currentTerm),
+          freeDay,
+        )
+  const rest = withoutRemoved(records, manualCourses, removed, currentYear)
   const candidates = pickCandidates(
     database,
     config,
     program,
     hasAssignedYear,
-    records,
-    manualCourses,
+    rest.records,
+    rest.manualCourses,
     currentYear,
     currentTerm,
+    freeDay,
   )
-  return { 不足単位表, 追加候補の科目コードの一覧: candidates }
+  return {
+    不足単位表,
+    追加候補の科目コードの一覧: candidates,
+    外す科目の一覧: removed,
+    外せない科目名の一覧: keptNames,
+  }
 }
 
 // 不足単位表は，時間割の科目（履修中）をすべて修得した場合の見込み
