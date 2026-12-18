@@ -987,6 +987,7 @@ test('月曜から土曜までを認識し，planTimetableの第9引数に渡す
     ['火曜を空けてください', '火'],
     ['水曜を休みにしたい', '水'],
     ['こんにちは．木曜日 を 空けて', '木'],
+    ['木曜日を空けてほしい', '木'],
     ['金曜日を空けて．あと何単位？', '金'],
     ['土曜を空けて，時間割を組んで', '土'],
   ]) {
@@ -1016,6 +1017,8 @@ test('複数曜日や日曜の依頼では，通常の時間割作成にも振�
     '月曜から水曜まで空けて',
     '月曜を空けて，金曜も空けて',
     '月曜を空けて，金曜もお願いします',
+    '木曜日を空けて，金曜もお願い',
+    '木曜日を空けて、金曜日もお願い！',
     '月曜か水曜を空けて',
     '木曜または金曜のどちらかを空けて',
   ]) {
@@ -1024,6 +1027,27 @@ test('複数曜日や日曜の依頼では，通常の時間割作成にも振�
     assert.equal(response.時間割案, null)
   }
   assert.equal(planTimetableMock.mock.callCount(), planBefore)
+})
+
+test('曜日を空けることを否定した場合は時間割案の作成を依頼しない', () => {
+  const planBefore = planTimetableMock.mock.callCount()
+  for (const question of [
+    '木曜日を空けてほしくない',
+    'こんにちは．木曜を空けて欲しくはないです．',
+    '木曜を空けてもらいたくありません',
+    '木曜日は空けないでください',
+    '木曜を休みにしたいわけではない',
+  ]) {
+    const response = ask([], question)
+    assert.equal(response.時間割案, null, question)
+  }
+  assert.equal(planTimetableMock.mock.callCount(), planBefore)
+})
+
+test('否定された曜日を除き，肯定された曜日だけをplannerに渡す', () => {
+  const response = ask([], '木曜日を空けてほしくない．金曜日を空けて')
+  assert.match(response.文, /^金曜日を空ける/u)
+  assert.equal(planTimetableMock.mock.calls.at(-1).arguments[8], '金')
 })
 
 test('曜日指定の回答はDB科目と手入力科目を外す案を表示し，履修状況を変更しない', () => {

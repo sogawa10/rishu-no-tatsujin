@@ -7,7 +7,9 @@ const GRADUATE_GRADES = ['A+', 'A', 'B+', 'B', 'C+', 'C', 'F']
 const GRADE_QUESTION = /得点分布|成績|難しい|難しさ|難易度|楽単/u
 const FREE_DAY_REQUEST =
   /(?<![\d今来先毎翌当])([月火水木金土日](?:曜日?)?(?:(?:[,、・/とやか~〜-]|から|または|もしくは)?[月火水木金土日](?:曜日?)?)*)(?:まで|の両方|のどちらか)?(?:を|は|も)?(?:[空開]け(?:て|たい|られる)|休みに(?:して|したい))/gu
-const ANOTHER_FREE_DAY = /[,、。]([月火水木金土日])(?:曜日?)?も(?:お願いします)?[。.!?]*$/u
+const FREE_DAY_NEGATION =
+  /^(?:[ほ欲]しくは?|もらいたくは?|(?:わけ|訳)では|必要は)(?:ない|ありません)/u
+const ANOTHER_FREE_DAY = /[,、。]([月火水木金土日])(?:曜日?)?も(?:お願い(?:します)?)?[。.!?]*$/u
 const PLAN_QUESTION = /時間割(?:の?案)?を?(?:組んで|作って|組みたい|作りたい|提案して)/u
 const CHECK_QUESTION =
   /^確認して[。.!?]*$|時間割(?:の?案)?を?(?:確認|見直)|(?:時間割(?:の?案)?|履修状況)(?:では|には|は|が|も|で|に|の)?(?:不足|足り|大丈夫)/u
@@ -407,9 +409,9 @@ function chatReply(文, 表 = [], 時間割案 = null) {
 }
 
 function requestedFreeDays(question) {
-  const days = [...question.matchAll(FREE_DAY_REQUEST)].flatMap(([, names]) =>
-    names.replace(/曜日?/gu, '').match(/[月火水木金土日]/gu),
-  )
+  const days = [...question.matchAll(FREE_DAY_REQUEST)]
+    .filter((match) => !FREE_DAY_NEGATION.test(question.slice(match.index + match[0].length)))
+    .flatMap(([, names]) => names.replace(/曜日?/gu, '').match(/[月火水木金土日]/gu))
   const additionalDay = question.match(ANOTHER_FREE_DAY)?.[1]
   if (days.length && additionalDay) days.push(additionalDay)
   return [...new Set(days)]
