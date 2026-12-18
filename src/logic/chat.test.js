@@ -12,7 +12,13 @@ const getEarnedCoursesMock = mock.fn(() => ({
   修得済みのデータベースにない科目の一覧: [],
 }))
 const getLabelMock = mock.fn(() => 'なし')
-const planTimetableMock = mock.fn(() => ({ 不足単位表: [], 追加候補の科目コードの一覧: [] }))
+const emptyTimetablePlan = {
+  不足単位表: [],
+  追加候補の科目コードの一覧: [],
+  外す科目の一覧: [],
+  外せない科目名の一覧: [],
+}
+const planTimetableMock = mock.fn(() => emptyTimetablePlan)
 const checkTimetableMock = mock.fn(() => ({
   不足単位表: [],
   追加候補の科目コードの一覧: [],
@@ -943,6 +949,10 @@ test('時間割作成を時間割確認より優先し，plannerの入力と出�
     manual,
   )
   assert.match(result.文, /時間割案/)
+  assert.deepEqual(result.時間割案, {
+    追加する科目の一覧: [{ ...key(101, 2), 学期: '春' }],
+    外す科目の一覧: [],
+  })
   assert.deepEqual(
     result.表.map(({ 表題 }) => 表題),
     ['不足単位表', '追加候補'],
@@ -958,14 +968,186 @@ test('時間割作成を時間割確認より優先し，plannerの入力と出�
     manual,
     3,
     '4月',
+    null,
   ])
   assert.equal(checkTimetableMock.mock.callCount(), checksBefore)
 
   const noCandidates = ask([], '今年の時間割を組んで')
+  assert.deepEqual(noCandidates.時間割案, { 追加する科目の一覧: [], 外す科目の一覧: [] })
   assert.deepEqual(
     noCandidates.表.map(({ 行 }) => 行),
     [[], []],
   )
+})
+
+test('月曜から土曜までを認識し，planTimetableの第9引数に渡す', () => {
+  const checkBefore = checkTimetableMock.mock.callCount()
+  for (const [question, day] of [
+    ['月曜日を空けて', '月'],
+    ['火曜を空けてください', '火'],
+    ['水曜を休みにしたい', '水'],
+    ['こんにちは．木曜日 を 空けて', '木'],
+    ['金曜日を空けて．あと何単位？', '金'],
+    ['土曜を空けて，時間割を組んで', '土'],
+  ]) {
+    const response = ask([], question)
+    const args = planTimetableMock.mock.calls.at(-1).arguments
+    assert.equal(args.length, 9, question)
+    assert.equal(args[8], day, question)
+    assert.match(response.文, new RegExp(`^${day}曜日を空ける`), question)
+    assert.doesNotMatch(response.文, /外せない|残ることがあります/u, question)
+    assert.match(response.文, /追加・除外する科目はありません/u, question)
+    assert.deepEqual(
+      response.表.map(({ 表題 }) => 表題),
+      ['外す科目', '追加候補'],
+    )
+    assert.deepEqual(response.時間割案, { 追加する科目の一覧: [], 外す科目の一覧: [] })
+  }
+  assert.equal(checkTimetableMock.mock.callCount(), checkBefore)
+})
+
+test('複数曜日や日曜の依頼では，通常の時間割作成にも振り分けない', () => {
+  const planBefore = planTimetableMock.mock.callCount()
+  for (const question of [
+    '月曜と水曜日を空けて',
+    '火・木曜は休みにしたい',
+    '日曜日を空けて，時間割を組んで',
+    '土日を空けて',
+    '月曜から水曜まで空けて',
+    '月曜を空けて，金曜も空けて',
+    '月曜を空けて，金曜もお願いします',
+    '月曜か水曜を空けて',
+    '木曜または金曜のどちらかを空けて',
+  ]) {
+    const response = ask([], question)
+    assert.match(response.文, /月曜日から土曜日の中で1つだけ/u, question)
+    assert.equal(response.時間割案, null)
+  }
+  assert.equal(planTimetableMock.mock.callCount(), planBefore)
+})
+
+test('曜日指定の回答はDB科目と手入力科目を外す案を表示し，履修状況を変更しない', () => {
+  const catalog = [
+    { ...course('春の講義', 101), 開講期間: '春' },
+    { ...course('秋の演習', 102, 2), 開講期間: '秋' },
+    course('学期つき演習', 103, 1),
+  ]
+  const records = Object.freeze([
+    Object.freeze({ ...key(101), 学年: 2, 学期: '春', 修得状況: '履修中' }),
+  ])
+  const manual = Object.freeze([
+    Object.freeze({ ...key(null), 科目名: '手入力演習', 学年: 2, 学期: '秋', 修得状況: '履修中' }),
+  ])
+  const removals = Object.freeze([
+    Object.freeze({ ...key(101), 学期: '春' }),
+    Object.freeze({ ...key(null), 科目名: '手入力演習', 学期: '秋' }),
+  ])
+  const additions = [key(102, 2), { ...key(103, 1), 学期: '春' }]
+  planTimetableMock.mock.mockImplementationOnce(() => ({
+    ...emptyTimetablePlan,
+    不足単位表: [{ 区分: '合計', min_credits: 128, 修得単位数: 90, 不足単位数: 38 }],
+    追加候補の科目コードの一覧: additions,
+    外す科目の一覧: removals,
+    外せない科目名の一覧: ['線形代数学Ⅰ', '手入力の必修'],
+  }))
+  const saved = JSON.stringify({ records, manual })
+  const response = answerChat(
+    catalog,
+    {},
+    '学部',
+    true,
+    '木曜を空けて',
+    { 現在の学年: 2, 現在の時期: '4月' },
+    records,
+    manual,
+  )
+  assert.match(response.文, /外せない科目があります．線形代数学Ⅰ、手入力の必修/u)
+  assert.deepEqual(
+    response.表.map(({ 表題 }) => 表題),
+    ['外す科目', '追加候補'],
+  )
+  assert.deepEqual(response.表[0].行, [
+    ['春の講義', '春'],
+    ['手入力演習', '秋'],
+  ])
+  assert.deepEqual(response.表[1].行, [
+    ['秋の演習（クラス2）', '秋', '－'],
+    ['学期つき演習（クラス1）', '春', '－'],
+  ])
+  assert.deepEqual(response.時間割案, {
+    追加する科目の一覧: [
+      { ...key(102, 2), 学期: '秋' },
+      { ...key(103, 1), 学期: '春' },
+    ],
+    外す科目の一覧: removals,
+  })
+  assert.equal(JSON.stringify({ records, manual }), saved)
+})
+
+test('外す科目だけがある案はそのまま返し，学期が不明な追加候補は登録対象から除く', () => {
+  const catalog = [course('外す科目', 101), course('学期不明の科目', 102)]
+  const removals = [{ ...key(101), 学期: '秋' }]
+  planTimetableMock.mock.mockImplementationOnce(() => ({
+    ...emptyTimetablePlan,
+    追加候補の科目コードの一覧: [key(102)],
+    外す科目の一覧: removals,
+  }))
+  const response = ask(catalog, '木曜を空けて')
+  assert.deepEqual(response.時間割案, { 追加する科目の一覧: [], 外す科目の一覧: removals })
+  assert.match(response.文, /学期を確認できない追加候補/u)
+})
+
+test('曜日指定に未対応のplannerから通常の時間割案を登録用として返さない', () => {
+  planTimetableMock.mock.mockImplementationOnce(() => ({
+    不足単位表: [],
+    追加候補の科目コードの一覧: [key(101)],
+  }))
+  const response = ask([{ ...course('木曜の科目', 101), 開講期間: '秋' }], '木曜を空けて')
+  assert.match(response.文, /曜日を指定した時間割案を作成できません/u)
+  assert.equal(response.時間割案, null)
+})
+
+test('外せない科目名の一覧が取得できない場合は，指定曜日に科目が残り得ることを伝える', () => {
+  planTimetableMock.mock.mockImplementationOnce(() => ({
+    不足単位表: [],
+    追加候補の科目コードの一覧: [],
+    外す科目の一覧: [],
+  }))
+  const response = ask([], '木曜日を空けて')
+  assert.match(response.文, /指定した曜日に残ることがあります/u)
+  assert.deepEqual(response.時間割案, { 追加する科目の一覧: [], 外す科目の一覧: [] })
+})
+
+test('4月・9月の時期と曜日をplannerに渡し，案にはplannerが返す学期を保持する', () => {
+  const spring = { ...key(101), 学期: '春' }
+  const fall = { ...key(102, 3), 学期: '秋' }
+  for (const [month, additions] of [
+    ['4月', [spring, fall]],
+    ['9月', [fall]],
+  ]) {
+    planTimetableMock.mock.mockImplementationOnce(() => ({
+      ...emptyTimetablePlan,
+      追加候補の科目コードの一覧: additions,
+    }))
+    const response = answerChat(
+      [],
+      {},
+      '学部',
+      true,
+      '木曜を空けて',
+      {
+        現在の学年: 2,
+        現在の時期: month,
+      },
+      [],
+      [],
+    )
+    assert.deepEqual(planTimetableMock.mock.calls.at(-1).arguments.slice(6), [2, month, '木'])
+    assert.deepEqual(response.時間割案, {
+      追加する科目の一覧: additions,
+      外す科目の一覧: [],
+    })
+  }
 })
 
 test('時間割確認を推薦より優先し，見込みと代替案を整形する', () => {
@@ -1004,6 +1186,10 @@ test('時間割確認を推薦より優先し，見込みと代替案を整形�
   assert.deepEqual(result.表[0].行[1], ['選択', '－', 20, 0])
   assert.deepEqual(result.表[1].行, [['応用演習（クラス2）', '秋', '集中']])
   assert.deepEqual(result.表[2].行, [['基礎演習', '応用演習（クラス2）']])
+  assert.deepEqual(result.時間割案, {
+    追加する科目の一覧: [{ ...key(102, 2), 学期: '秋' }],
+    外す科目の一覧: [],
+  })
   assert.deepEqual(checkTimetableMock.mock.calls.at(-1).arguments, [
     catalog,
     config,
@@ -1060,6 +1246,7 @@ test('科目名は検出できても依存先から科目を取得できなけ�
   assert.deepEqual(ask(catalog, '演習の得点分布は？'), {
     文: '演習のデータが見つかりませんでした．',
     表: [],
+    時間割案: null,
   })
 })
 
@@ -1243,7 +1430,8 @@ test('学部と大学院の不足単位の質問はgetShortageだけを呼び，
       records,
       manual,
     ])
-    assert.deepEqual(Object.keys(response), ['文', '表'])
+    assert.deepEqual(Object.keys(response), ['文', '表', '時間割案'])
+    assert.equal(response.時間割案, null)
     assert.deepEqual(
       response.表.map(({ 表題 }) => 表題),
       ['不足単位表'],

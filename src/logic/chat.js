@@ -5,6 +5,9 @@ import { checkTimetable, planTimetable } from './planner.js'
 const UNDERGRADUATE_GRADES = ['A', 'B', 'C', 'D', 'F']
 const GRADUATE_GRADES = ['A+', 'A', 'B+', 'B', 'C+', 'C', 'F']
 const GRADE_QUESTION = /得点分布|成績|難しい|難しさ|難易度|楽単/u
+const FREE_DAY_REQUEST =
+  /(?<![\d今来先毎翌当])([月火水木金土日](?:曜日?)?(?:(?:[,、・/とやか~〜-]|から|または|もしくは)?[月火水木金土日](?:曜日?)?)*)(?:まで|の両方|のどちらか)?(?:を|は|も)?(?:[空開]け(?:て|たい|られる)|休みに(?:して|したい))/gu
+const ANOTHER_FREE_DAY = /[,、。]([月火水木金土日])(?:曜日?)?も(?:お願いします)?[。.!?]*$/u
 const PLAN_QUESTION = /時間割(?:の?案)?を?(?:組んで|作って|組みたい|作りたい|提案して)/u
 const CHECK_QUESTION =
   /^確認して[。.!?]*$|時間割(?:の?案)?を?(?:確認|見直)|(?:時間割(?:の?案)?|履修状況)(?:では|には|は|が|も|で|に|の)?(?:不足|足り|大丈夫)/u
@@ -399,8 +402,17 @@ function readClassNumbers(question) {
   return numbers
 }
 
-function chatReply(文, 表 = []) {
-  return { 文, 表 }
+function chatReply(文, 表 = [], 時間割案 = null) {
+  return { 文, 表, 時間割案 }
+}
+
+function requestedFreeDays(question) {
+  const days = [...question.matchAll(FREE_DAY_REQUEST)].flatMap(([, names]) =>
+    names.replace(/曜日?/gu, '').match(/[月火水木金土日]/gu),
+  )
+  const additionalDay = question.match(ANOTHER_FREE_DAY)?.[1]
+  if (days.length && additionalDay) days.push(additionalDay)
+  return [...new Set(days)]
 }
 
 function questionExamples(database, program) {
@@ -486,6 +498,7 @@ function formatCourseAnswer(database, config, program, course, showGrades) {
 
 // planner の候補一覧では科目コードとクラスの組を受け取る．
 function nameFromCourseKey(database, courseKey) {
+  if (courseKey.科目コード === null) return courseKey.科目名
   const course = getCourseContent(database, courseKey)
   return courseDisplayName(course?.科目名 ?? String(courseKey.科目コード), courseKey.クラス)
 }
@@ -503,38 +516,62 @@ function shortageTable(rows) {
   }
 }
 
-function formatTimetableAnswer(database, result, checking) {
-  const { 不足単位表, 追加候補の科目コードの一覧, 代替案 = [] } = result
-  const tables = [
-    shortageTable(不足単位表),
-    {
-      表題: '追加候補',
-      列: ['科目名', '開講期間', '開講コマ'],
-      行: 追加候補の科目コードの一覧.map((courseKey) => {
-        const course = getCourseContent(database, courseKey)
-        return [
-          courseDisplayName(course?.科目名 ?? String(courseKey.科目コード), courseKey.クラス),
-          displayValue(course?.開講期間),
-          displaySlots(course?.開講コマ),
-        ]
-      }),
-    },
+function formatTimetableAnswer(database, result, checking, freeDay) {
+  if (freeDay && !Array.isArray(result.外す科目の一覧)) {
+    return chatReply('曜日を指定した時間割案を作成できませんでした．')
+  }
+  const { 不足単位表, 追加候補の科目コードの一覧, 外す科目の一覧 = [], 代替案 = [] } = result
+  const additions = []
+  const candidateRows = 追加候補の科目コードの一覧.map((candidate) => {
+    const { 科目コード, クラス = null } = candidate
+    const course = getCourseContent(database, candidate)
+    const 学期 = candidate.学期 ?? course?.開講期間 ?? null
+    if (学期 === '春' || 学期 === '秋') additions.push({ 科目コード, クラス, 学期 })
+    return [
+      courseDisplayName(course?.科目名 ?? String(科目コード), クラス),
+      displayValue(学期),
+      displaySlots(course?.開講コマ),
+    ]
+  })
+  const plan = { 追加する科目の一覧: additions, 外す科目の一覧 }
+  const tables = freeDay ? [] : [shortageTable(不足単位表)]
+  const lines = [
+    checking ? '現在の時間割の科目をすべて修得した場合の見込みです．' : '今年度の時間割案です．',
   ]
-  if (!checking) return chatReply('今年度の時間割案です．', tables)
+  if (freeDay) {
+    lines[0] = `${freeDay}曜日を空けるための時間割案です．`
+    const keptNames = result.外せない科目名の一覧
+    if (!Array.isArray(keptNames)) {
+      lines.push('必修科目や登録必須の科目は外せないため，指定した曜日に残ることがあります．')
+    } else if (keptNames.length) {
+      lines.push(`必修または登録必須のため，外せない科目があります．${keptNames.join('、')}`)
+    }
+    tables.push({
+      表題: '外す科目',
+      列: ['科目名', '学期'],
+      行: 外す科目の一覧.map((course) => [nameFromCourseKey(database, course), course.学期]),
+    })
+  }
+  tables.push({ 表題: '追加候補', 列: ['科目名', '開講期間', '開講コマ'], 行: candidateRows })
+  if (additions.length < candidateRows.length) {
+    lines.push('学期を確認できない追加候補は，登録用の案から除いています．')
+  }
+  if (!additions.length && !外す科目の一覧.length) {
+    lines.push('この案で追加・除外する科目はありません．')
+  }
+  if (!checking) return chatReply(lines.join('\n'), tables, plan)
 
-  const text = '現在の時間割の科目をすべて修得した場合の見込みです．'
   const alternativeRows = 代替案.flatMap(({ 高難易度の科目, 代替候補の科目コードの一覧 }) => {
     if (!代替候補の科目コードの一覧.length) return []
     const original = nameFromCourseKey(database, 高難易度の科目)
     return 代替候補の科目コードの一覧.map((key) => [original, nameFromCourseKey(database, key)])
   })
-  if (!alternativeRows.length) {
-    return chatReply(`${text}\n代替候補となる科目はありません．`, tables)
+  if (alternativeRows.length) {
+    tables.push({ 表題: '代替案', 列: ['元の科目', '代替候補'], 行: alternativeRows })
+  } else {
+    lines.push('代替候補となる科目はありません．')
   }
-  return chatReply(text, [
-    ...tables,
-    { 表題: '代替案', 列: ['元の科目', '代替候補'], 行: alternativeRows },
-  ])
+  return chatReply(lines.join('\n'), tables, plan)
 }
 
 export function answerChat(
@@ -579,7 +616,12 @@ export function answerChat(
     return chatReply(`${prompt}\n${options.join('\n')}`)
   }
 
-  const planning = PLAN_QUESTION.test(compact)
+  const days = requestedFreeDays(compact)
+  if (days.length > 1 || days[0] === '日') {
+    return chatReply('空ける曜日は，月曜日から土曜日の中で1つだけ指定してください．')
+  }
+  const freeDay = days[0] ?? null
+  const planning = freeDay !== null || PLAN_QUESTION.test(compact)
   if (!planning && (SHORTAGE_QUESTION.test(compact) || SHORTAGE_CONTEXT_QUESTION.test(compact))) {
     const { 不足単位表 } = getShortage(database, config, records, manualCourses)
     return chatReply('現在の時間割の科目をすべて修得した場合の不足単位です．', [
@@ -588,8 +630,7 @@ export function answerChat(
   }
 
   if (planning || CHECK_QUESTION.test(compact)) {
-    const planner = planning ? planTimetable : checkTimetable
-    const result = planner(
+    const args = [
       database,
       config,
       program,
@@ -598,8 +639,9 @@ export function answerChat(
       manualCourses,
       meta.現在の学年,
       meta.現在の時期,
-    )
-    return formatTimetableAnswer(database, result, !planning)
+    ]
+    const result = planning ? planTimetable(...args, freeDay) : checkTimetable(...args)
+    return formatTimetableAnswer(database, result, !planning, freeDay)
   }
 
   if (
