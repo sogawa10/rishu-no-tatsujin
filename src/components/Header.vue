@@ -39,9 +39,13 @@ const shortage = computed(
       <dt class="header-label">現在の時期</dt>
       <dd class="header-value">{{ store.meta.現在の時期 }}</dd>
     </div>
-    <div class="header-item header-shortage" title="現在の時間割の科目をすべて修得した場合の見込み">
+    <!-- マウスを乗せるか，Tab キーで選ぶと，見込みの説明を表示する -->
+    <div class="header-item header-shortage" tabindex="0" aria-describedby="header-note">
       <dt class="header-label">{{ goal }}までの不足単位数（見込み）</dt>
       <dd class="header-value header-credits">{{ shortage }}単位</dd>
+      <dd id="header-note" class="header-note" role="tooltip">
+        現在の時間割の科目をすべて修得した場合の見込みです．
+      </dd>
     </div>
   </dl>
 </template>
@@ -72,17 +76,47 @@ const shortage = computed(
 
 /* 不足単位数は右端に寄せて目立たせる */
 .header-shortage {
+  position: relative; /* 説明（.header-note）の位置の基準 */
   margin-left: auto;
+  cursor: help;
+}
+.header-shortage:focus-visible {
+  outline: var(--px) dashed var(--pink);
+  outline-offset: var(--px);
 }
 .header-credits {
   font-size: var(--fs-lg);
   line-height: 1.4;
 }
 
+/* 見込みの説明：下の時間割・チャットに重ねて表示する */
+.header-note {
+  position: absolute;
+  top: calc(100% + var(--sp-2));
+  right: 0;
+  z-index: 10;
+  display: none;
+  width: max-content;
+  max-width: calc(100vw - var(--sp-6) * 2);
+  margin: 0;
+  padding: var(--sp-1) var(--sp-3);
+  font-size: var(--fs-sm);
+  background: var(--color-surface);
+  box-shadow: var(--pixel-border);
+}
+.header-shortage:hover .header-note,
+.header-shortage:focus-visible .header-note {
+  display: block;
+}
+
 /* 幅が狭いとき（App.vue が縦積みになる幅）は，折り返した行の左端をそろえる */
 @media (max-width: 900px) {
   .header-shortage {
     margin-left: 0;
+  }
+  .header-note {
+    right: auto;
+    left: 0;
   }
 }
 </style>
