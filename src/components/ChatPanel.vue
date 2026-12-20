@@ -129,8 +129,12 @@ watch(
 .chat-panel {
   display: flex;
   flex-direction: column;
-  height: 100%;
+  height: calc(100% - var(--px) * 2);
   min-height: 420px;
+}
+.chat-panel > .px-window__title {
+  margin-bottom: var(--sp-2);
+  padding-block: var(--sp-1);
 }
 
 .chat-panel-log {
