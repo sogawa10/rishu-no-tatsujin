@@ -11,6 +11,44 @@ const storageKey = 'rishu-no-tatsujin'
 const saved = new Map()
 let vite
 let useStore
+let requiredCourses
+let chatAnswers
+
+// 担当モジュールの新しい入出力を使い、store と既存ロジックの接続を検証する。
+const dependencyFixtures = {
+  name: 'store-dependency-fixtures',
+  enforce: 'pre',
+  resolveId(id, importer) {
+    if (id.startsWith('virtual:store-')) return '\0' + id
+    if (!importer?.replaceAll('\\', '/').split('?')[0].endsWith('/src/store/index.js')) return
+    if (id.endsWith('/logic/planner.js')) return '\0virtual:store-planner'
+    if (id.endsWith('/logic/chat.js')) return '\0virtual:store-chat'
+  },
+  load(id) {
+    if (id === '\0virtual:store-planner') {
+      return `
+        export const requiredCourses = { result: null, calls: [] }
+        export function getRequiredCourses(...args) {
+          requiredCourses.calls.push(args)
+          return requiredCourses.result ?? {
+            登録する科目の一覧: [],
+            自分で登録が必要な必修の科目名の一覧: [],
+          }
+        }
+      `
+    }
+    if (id === '\0virtual:store-chat') {
+      return `
+        import { answerChat as realAnswer } from '/src/logic/chat.js'
+        export { getCourseListCandidates, parseCourseList } from '/src/logic/chat.js'
+        export const chatAnswers = new Map()
+        export function answerChat(...args) {
+          return chatAnswers.get(args[4]) ?? realAnswer(...args)
+        }
+      `
+    }
+  },
+}
 
 before(async () => {
   Object.defineProperty(globalThis, 'localStorage', {
@@ -22,13 +60,23 @@ before(async () => {
   })
   vite = await createServer({
     appType: 'custom',
+    plugins: [dependencyFixtures],
     server: { middlewareMode: true, hmr: false, watch: null },
   })
   const storeModule = await vite.ssrLoadModule('/src/store/index.js')
   useStore = storeModule.useStore
+  const plannerFixture = await vite.ssrLoadModule('virtual:store-planner')
+  requiredCourses = plannerFixture.requiredCourses
+  const chatFixture = await vite.ssrLoadModule('virtual:store-chat')
+  chatAnswers = chatFixture.chatAnswers
 })
 
-beforeEach(() => saved.clear())
+beforeEach(() => {
+  saved.clear()
+  requiredCourses.result = null
+  requiredCourses.calls.length = 0
+  chatAnswers.clear()
+})
 after(async () => {
   await vite?.close()
 })
@@ -100,6 +148,7 @@ test('過去の科目をすべて特定できた場合も、実際に追加し�
       文: '1年春学期の科目を2件登録しました．続けて次の学期を送るか，すべて送り終えたら「以上」と送ってください．',
       表: [],
       入力欄: null,
+      時間割案: null,
     },
   })
 
@@ -124,6 +173,171 @@ test('「以上」の後は質問への回答を文と表で保存する', () =>
   assert.match(answer.内容.文, /情報工学概論/u)
   assert.ok(answer.内容.表.length > 0)
   assert.equal(answer.内容.入力欄, null)
+  assert.equal(answer.内容.時間割案, null)
+})
+
+test('時間割案は対象科目を外してから追加し、件数と登録できなかった理由を伝える', () => {
+  const store = start()
+  const target = store.courseData.データベース.find((row) => row.科目コード === course.科目コード)
+  const [day, periods] = target.開講コマ[0]
+  assert.equal(
+    store.addManualCourse(manualCourse({ 開講曜日: [day], 開講講時: periods })),
+    'できる',
+  )
+  assert.equal(store.addCourse('春', course), '同じコマに登録済み')
+
+  const removal = { 科目コード: null, クラス: null, 科目名: '手入力科目', 学期: '春' }
+  store.registerPlan({
+    追加する科目の一覧: [
+      { ...course, 学期: '春' },
+      { ...course, 学期: '春' },
+    ],
+    外す科目の一覧: [removal, removal],
+    学年: 2,
+    時期: '4月',
+  })
+
+  assert.equal(store.records.length, 1)
+  assert.equal(store.manualCourses.length, 0)
+  assert.match(store.messages.at(-1).内容.文, /1件を時間割に登録しました/u)
+  assert.match(store.messages.at(-1).内容.文, /1件を時間割から外しました/u)
+  assert.match(store.messages.at(-1).内容.文, /情報工学概論Ⅰ：登録済み/u)
+})
+
+test('回答の時間割案を保存し、再読み込み後の登録依頼には最新の案を使う', () => {
+  const store = start()
+  store.sendMessage('以上')
+  store.sendMessage('この案で登録')
+  assert.match(store.messages.at(-1).内容.文, /登録できる時間割案がありません/u)
+
+  const oldPlan = { 追加する科目の一覧: [], 外す科目の一覧: [] }
+  const newPlan = { 追加する科目の一覧: [{ ...course, 学期: '春' }], 外す科目の一覧: [] }
+  chatAnswers.set('最初の案', { 文: '最初の時間割案', 表: [], 時間割案: oldPlan })
+  chatAnswers.set('新しい案', { 文: '新しい時間割案', 表: [], 時間割案: newPlan })
+  store.sendMessage('最初の案')
+  store.sendMessage('新しい案')
+  store.sendMessage('情報工学概論Ⅰの概要')
+
+  const restored = useStore(createPinia())
+  assert.equal(restored.restoreState(), true)
+  assert.deepEqual(restored.messages, store.messages)
+  assert.deepEqual(restored.messages.findLast((message) => message.内容.時間割案).内容.時間割案, {
+    ...newPlan,
+    学年: 2,
+    時期: '4月',
+  })
+  restored.sendMessage('この案で登録してください。')
+  assert.deepEqual(restored.records, [{ 学年: 2, 学期: '春', ...course, 修得状況: '履修中' }])
+})
+
+for (const [planPeriod, advances] of [
+  ['同じ学年の前の時期', 1],
+  ['前の学年の同じ時期', 2],
+]) {
+  test(`${planPeriod}の時間割案は、再読み込み後もボタンとチャットの両方で登録を防ぐ`, () => {
+    const store = start()
+    store.sendMessage('以上')
+    const autumnCourse = store.courseData.データベース.find((row) => row.開講期間 === '秋')
+    const plan = {
+      追加する科目の一覧: [
+        { 科目コード: autumnCourse.科目コード, クラス: autumnCourse.クラス, 学期: '秋' },
+      ],
+      外す科目の一覧: [{ 科目コード: null, クラス: null, 科目名: '手入力科目', 学期: '秋' }],
+    }
+    chatAnswers.set('以前の案', { 文: '以前の時間割案', 表: [], 時間割案: plan })
+    store.sendMessage('以前の案')
+
+    for (let index = 0; index < advances; index++) store.advanceTerm([])
+    assert.equal(
+      store.addManualCourse(
+        manualCourse({
+          学年: store.meta.現在の学年,
+          学期: '秋',
+          開講曜日: ['集中'],
+          開講講時: null,
+        }),
+      ),
+      'できる',
+    )
+
+    const restored = useStore(createPinia())
+    assert.equal(restored.restoreState(), true)
+    const restoredPlan = restored.messages.findLast((message) => message.内容.時間割案).内容
+      .時間割案
+    assert.deepEqual(restoredPlan, { ...plan, 学年: 2, 時期: '4月' })
+    const notice =
+      'この案は2年4月に作成した案のため登録できません．もう一度，時間割の作成を依頼してください．'
+
+    restored.registerPlan(restoredPlan)
+    assert.equal(restored.messages.at(-1).内容.文, notice)
+    assert.deepEqual(restored.records, [])
+    assert.deepEqual(restored.manualCourses, store.manualCourses)
+
+    restored.sendMessage('この案で登録して')
+    assert.equal(restored.messages.at(-1).内容.文, notice)
+    assert.deepEqual(restored.records, [])
+    assert.deepEqual(restored.manualCourses, store.manualCourses)
+  })
+}
+
+test('学年・時期がない保存済みの時間割案は、回答を残したまま登録対象から除く', () => {
+  const store = start()
+  store.sendMessage('以上')
+  const snapshot = JSON.parse(saved.get(storageKey))
+  const oldPlan = { 追加する科目の一覧: [{ ...course, 学期: '春' }], 外す科目の一覧: [] }
+  snapshot.messages.push({
+    送信者: 'システム',
+    内容: { 文: '旧形式の時間割案です．', 表: [], 入力欄: null, 時間割案: oldPlan },
+  })
+  saved.set(storageKey, JSON.stringify(snapshot))
+
+  const restored = useStore(createPinia())
+  assert.equal(restored.restoreState(), true)
+  assert.equal(restored.messages.at(-1).内容.文, '旧形式の時間割案です．')
+  assert.equal(restored.messages.at(-1).内容.時間割案, null)
+
+  restored.sendMessage('登録して')
+  assert.match(restored.messages.at(-1).内容.文, /登録できる時間割案がありません/u)
+  assert.deepEqual(restored.records, [])
+})
+
+test('入力完了と次の年の4月に必修を登録し、クラス選択が必要な科目を案内する', () => {
+  const store = start()
+  requiredCourses.result = {
+    登録する科目の一覧: [
+      { ...course, 学期: '春' },
+      { ...course, 学期: '春' },
+    ],
+    自分で登録が必要な必修の科目名の一覧: ['卒業論文Ⅰ'],
+  }
+  store.sendMessage('以上')
+  assert.deepEqual(
+    requiredCourses.calls.map((args) => args.slice(-2)),
+    [[2, '4月']],
+  )
+  assert.equal(store.records.length, 1)
+  assert.match(store.messages.at(-1).内容.文, /入力ありがとうございます．2年の必修科目を1件/u)
+  assert.match(store.messages.at(-1).内容.文, /卒業論文Ⅰ.*「集中・インターネット」/u)
+
+  const nextCourse = store.courseData.データベース.find((row) => row.科目名 === '解析学Ⅰ')
+  requiredCourses.result = {
+    登録する科目の一覧: [
+      { 科目コード: nextCourse.科目コード, クラス: nextCourse.クラス, 学期: '春' },
+    ],
+    自分で登録が必要な必修の科目名の一覧: [],
+  }
+  store.advanceTerm([{ ...course, 修得状況: '修得' }])
+  assert.equal(requiredCourses.calls.length, 1)
+  store.advanceTerm([])
+  assert.deepEqual(
+    requiredCourses.calls.map((args) => args.slice(-2)),
+    [
+      [2, '4月'],
+      [3, '4月'],
+    ],
+  )
+  assert.ok(store.records.some((row) => row.学年 === 3 && row.科目コード === nextCourse.科目コード))
+  assert.match(store.messages.at(-1).内容.文, /3年の必修科目を1件/u)
 })
 
 test('時間割の科目追加は登録結果を返し、重複とコマ衝突を防ぐ', () => {
@@ -178,21 +392,24 @@ test('学期更新で修得状況を反映し、終了した学期を変更せ�
   assert.equal(restored.records[0].修得状況, '修得')
   assert.equal(restored.manualCourses[0].修得状況, '落単')
   assert.equal(restored.manualCourses[0].開講講時, null)
-  assert.deepEqual(restored.messages, [])
+  assert.deepEqual(restored.messages, store.messages)
   restored.advanceTerm([])
   assert.equal(restored.meta.現在の学年, 3)
   assert.equal(restored.meta.現在の時期, '4月')
 })
 
-test('保存がない場合や必須項目が欠けた場合は復元せず、入力中の保存からは案内を再表示する', () => {
+test('保存がない場合や必須項目が欠けた場合は復元せず、履歴のない旧形式では案内を再表示する', () => {
   assert.equal(useStore(createPinia()).restoreState(), false)
   start()
+  const snapshot = JSON.parse(saved.get(storageKey))
+  delete snapshot.messages
+  saved.set(storageKey, JSON.stringify(snapshot))
 
   const restored = useStore(createPinia())
   assert.equal(restored.restoreState(), true)
+  assert.equal(restored.messages.length, 1)
   assert.match(restored.messages[0].内容.文, /過去に修得した科目を/u)
 
-  const snapshot = JSON.parse(saved.get(storageKey))
   const incompleteCourse = manualCourse()
   delete incompleteCourse.単位
   snapshot.manualCourses = [incompleteCourse]
