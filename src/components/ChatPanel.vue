@@ -3,12 +3,14 @@
 // store の messages（会話の履歴）を表示し，入力文を store の sendMessage に渡す
 //
 // messages の1件の形（仕様書 6章 store のデータ）
-//   { 送信者, 内容: { 文, 表, 入力欄 } }
+//   { 送信者, 内容: { 文, 表, 入力欄, 時間割案 } }
 //   送信者     ：'ユーザー' または 'システム'
 //   内容.文    ：string または null
 //   内容.表    ：[{ 表題, 列, 行 }]（answerChat の出力の「表」と同じ形．ないときは空の配列）
 //   内容.入力欄：{ 科目名, 学年, 学期 } または null
 //               registerPastCourses で見つからなかった科目の入力欄（ManualCourseForm）に渡す値
+//   内容.時間割案：{ 追加する科目の一覧, 外す科目の一覧, 学年, 時期 } または null
+//               「この案を時間割に登録」ボタンで store の registerPlan にそのまま渡す
 import { computed, nextTick, ref, watch } from 'vue'
 import { useStore } from '../store'
 import ManualCourseForm from './ManualCourseForm.vue'
@@ -38,6 +40,11 @@ function onKeydown(event) {
   if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return
   event.preventDefault()
   send()
+}
+
+// 登録ボタンを表示する時間割案か（追加する科目か外す科目が1つ以上ある案だけ）
+function canRegisterPlan(plan) {
+  return Boolean(plan?.追加する科目の一覧.length || plan?.外す科目の一覧.length)
 }
 
 // メッセージが増えたら，一番下までスクロールする
@@ -104,6 +111,16 @@ watch(
             :grade="message.内容.入力欄.学年"
             :term="message.内容.入力欄.学期"
           />
+
+          <!-- 時間割案の登録ボタン（結果は store がチャットに追加する） -->
+          <button
+            v-if="canRegisterPlan(message.内容?.時間割案)"
+            class="px-btn px-btn--pink px-btn--sm chat-panel-plan"
+            type="button"
+            @click="store.registerPlan(message.内容.時間割案)"
+          >
+            この案を時間割に登録
+          </button>
         </div>
       </div>
     </div>
@@ -194,6 +211,11 @@ watch(
 }
 .chat-panel-table-empty {
   color: var(--color-text-sub);
+}
+
+/* ---- 時間割案の登録ボタン ---- */
+.chat-panel-plan {
+  margin-top: var(--sp-3);
 }
 
 /* ---- 入力欄 ---- */
