@@ -193,6 +193,8 @@ test('時間割案は対象科目を外してから追加し、件数と登録�
       { ...course, 学期: '春' },
     ],
     外す科目の一覧: [removal, removal],
+    学年: 2,
+    時期: '4月',
   })
 
   assert.equal(store.records.length, 1)
@@ -219,12 +221,84 @@ test('回答の時間割案を保存し、再読み込み後の登録依頼に�
   const restored = useStore(createPinia())
   assert.equal(restored.restoreState(), true)
   assert.deepEqual(restored.messages, store.messages)
-  assert.deepEqual(
-    restored.messages.findLast((message) => message.内容.時間割案).内容.時間割案,
-    newPlan,
-  )
+  assert.deepEqual(restored.messages.findLast((message) => message.内容.時間割案).内容.時間割案, {
+    ...newPlan,
+    学年: 2,
+    時期: '4月',
+  })
   restored.sendMessage('この案で登録してください。')
   assert.deepEqual(restored.records, [{ 学年: 2, 学期: '春', ...course, 修得状況: '履修中' }])
+})
+
+for (const [planPeriod, advances] of [
+  ['同じ学年の前の時期', 1],
+  ['前の学年の同じ時期', 2],
+]) {
+  test(`${planPeriod}の時間割案は、再読み込み後もボタンとチャットの両方で登録を防ぐ`, () => {
+    const store = start()
+    store.sendMessage('以上')
+    const autumnCourse = store.courseData.データベース.find((row) => row.開講期間 === '秋')
+    const plan = {
+      追加する科目の一覧: [
+        { 科目コード: autumnCourse.科目コード, クラス: autumnCourse.クラス, 学期: '秋' },
+      ],
+      外す科目の一覧: [{ 科目コード: null, クラス: null, 科目名: '手入力科目', 学期: '秋' }],
+    }
+    chatAnswers.set('以前の案', { 文: '以前の時間割案', 表: [], 時間割案: plan })
+    store.sendMessage('以前の案')
+
+    for (let index = 0; index < advances; index++) store.advanceTerm([])
+    assert.equal(
+      store.addManualCourse(
+        manualCourse({
+          学年: store.meta.現在の学年,
+          学期: '秋',
+          開講曜日: ['集中'],
+          開講講時: null,
+        }),
+      ),
+      'できる',
+    )
+
+    const restored = useStore(createPinia())
+    assert.equal(restored.restoreState(), true)
+    const restoredPlan = restored.messages.findLast((message) => message.内容.時間割案).内容
+      .時間割案
+    assert.deepEqual(restoredPlan, { ...plan, 学年: 2, 時期: '4月' })
+    const notice =
+      'この案は2年4月に作成した案のため登録できません．もう一度，時間割の作成を依頼してください．'
+
+    restored.registerPlan(restoredPlan)
+    assert.equal(restored.messages.at(-1).内容.文, notice)
+    assert.deepEqual(restored.records, [])
+    assert.deepEqual(restored.manualCourses, store.manualCourses)
+
+    restored.sendMessage('この案で登録して')
+    assert.equal(restored.messages.at(-1).内容.文, notice)
+    assert.deepEqual(restored.records, [])
+    assert.deepEqual(restored.manualCourses, store.manualCourses)
+  })
+}
+
+test('学年・時期がない保存済みの時間割案は、回答を残したまま登録対象から除く', () => {
+  const store = start()
+  store.sendMessage('以上')
+  const snapshot = JSON.parse(saved.get(storageKey))
+  const oldPlan = { 追加する科目の一覧: [{ ...course, 学期: '春' }], 外す科目の一覧: [] }
+  snapshot.messages.push({
+    送信者: 'システム',
+    内容: { 文: '旧形式の時間割案です．', 表: [], 入力欄: null, 時間割案: oldPlan },
+  })
+  saved.set(storageKey, JSON.stringify(snapshot))
+
+  const restored = useStore(createPinia())
+  assert.equal(restored.restoreState(), true)
+  assert.equal(restored.messages.at(-1).内容.文, '旧形式の時間割案です．')
+  assert.equal(restored.messages.at(-1).内容.時間割案, null)
+
+  restored.sendMessage('登録して')
+  assert.match(restored.messages.at(-1).内容.文, /登録できる時間割案がありません/u)
+  assert.deepEqual(restored.records, [])
 })
 
 test('入力完了と次の年の4月に必修を登録し、クラス選択が必要な科目を案内する', () => {

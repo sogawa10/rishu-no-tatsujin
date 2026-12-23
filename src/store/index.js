@@ -87,6 +87,15 @@ function isTimetablePlan(plan) {
   )
 }
 
+function isDatedTimetablePlan(plan) {
+  return (
+    Number.isInteger(plan?.学年) &&
+    plan.学年 >= 1 &&
+    ['4月', '9月'].includes(plan.時期) &&
+    isTimetablePlan(plan)
+  )
+}
+
 function restoreMessages(messages) {
   if (!Array.isArray(messages)) return []
   return messages
@@ -102,7 +111,7 @@ function restoreMessages(messages) {
         文,
         表: Array.isArray(表) ? 表 : [],
         入力欄: 入力欄 ?? null,
-        時間割案: isTimetablePlan(時間割案) ? 時間割案 : null,
+        時間割案: isDatedTimetablePlan(時間割案) ? 時間割案 : null,
       },
     }))
 }
@@ -397,11 +406,23 @@ export const useStore = defineStore('main', {
         this.records,
         this.manualCourses,
       )
-      this.messages.push(systemMessage(文, 表, null, isTimetablePlan(時間割案) ? 時間割案 : null))
+      const plan = isTimetablePlan(時間割案)
+        ? { ...時間割案, 学年: this.meta.現在の学年, 時期: this.meta.現在の時期 }
+        : null
+      this.messages.push(systemMessage(文, 表, null, plan))
     },
 
     registerPlan(plan) {
-      if (!this.meta || !isTimetablePlan(plan)) return
+      if (!this.meta || !isDatedTimetablePlan(plan)) return
+      if (plan.学年 !== this.meta.現在の学年 || plan.時期 !== this.meta.現在の時期) {
+        this.messages.push(
+          systemMessage(
+            `この案は${plan.学年}年${plan.時期}に作成した案のため登録できません．` +
+              'もう一度，時間割の作成を依頼してください．',
+          ),
+        )
+        return
+      }
       const { データベース } = this.courseData
 
       this.$patch((state) => {
