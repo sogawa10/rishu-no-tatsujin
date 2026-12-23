@@ -45,13 +45,12 @@ const showSetup = ref(!hasSavedData)
   /* 画面の高さに収める．低すぎる画面では潰さずに，ページをスクロールする */
   height: 100dvh;
   min-height: 600px;
-  padding: var(--sp-3);
-  gap: var(--sp-3);
 }
 
 .app-main {
   flex: 1;
   min-height: 0;
+  padding: var(--sp-3);
   display: grid;
   /* minmax(0, ...) は，中身が広くても比率が崩れないようにするため */
   grid-template-columns: minmax(0, var(--col-timetable)) minmax(0, var(--col-chat));
