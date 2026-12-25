@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { answerChat, getCourseListCandidates, parseCourseList } from '../logic/chat.js'
 import { getCourseContent, isSameCourse, loadData, toCodeObject } from '../logic/courseData.js'
-import * as planner from '../logic/planner.js'
+import { getRequiredCourses } from '../logic/planner.js'
 import { canAddCourse } from '../logic/timetable.js'
 
 const storageKey = 'rishu-no-tatsujin'
@@ -226,13 +226,6 @@ function registrationResult(store, term, course) {
 }
 
 function registerRequiredCourses(store, intro = '') {
-  // planner 側の関数が取り込まれるまでは、入力完了と学期更新を通常どおり続ける。
-  const getRequiredCourses = Reflect.get(planner, 'getRequiredCourses')
-  if (!getRequiredCourses) {
-    if (intro) store.messages.push(systemMessage(intro))
-    return
-  }
-
   const { データベース, 設定ファイル, 課程, 配当年次の有無 } = store.courseData
   const year = store.meta.現在の学年
   const { 登録する科目の一覧, 自分で登録が必要な必修の科目名の一覧 } = getRequiredCourses(
@@ -256,6 +249,7 @@ function registerRequiredCourses(store, intro = '') {
     message +=
       `\n${自分で登録が必要な必修の科目名の一覧.join('、')}は，` +
       '「集中・インターネット」欄から自分のクラスを登録してください．'
+    if (!配当年次の有無) message += '配当年次に注意して，今の学年の科目だけを登録してください．'
   }
   store.messages.push(systemMessage(message))
 }
