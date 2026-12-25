@@ -6,7 +6,7 @@ import {
   isSameCourse,
   toCodeObject,
 } from './courseData.js'
-import { getShortage } from './credits.js'
+import { getRegisteredCredits, getShortage } from './credits.js'
 import { canAddCourse, getFreeSlots } from './timetable.js'
 
 const WEEKDAYS = ['月', '火', '水', '木', '金', '土']
@@ -58,6 +58,13 @@ function isMustRegister(node, course) {
   if (!matchesCategory(course, node.match)) return false
   if (node.must_register) return true
   return (node.children ?? []).some((child) => isMustRegister(child, course))
+}
+
+// 登録必須（must_register）の区分ごとの，最上位からの match をまとめたもの
+function getMustRegisterMatches(node, parentMatch = {}) {
+  const match = { ...parentMatch, ...node.match }
+  if (node.must_register) return [match]
+  return (node.children ?? []).flatMap((child) => getMustRegisterMatches(child, match))
 }
 
 // 科目が属する一番下の区分について，最上位からの match をまとめたもの（例：{ 科目区分1: '選択', 科目区分2: 'A', ... }）．
@@ -319,6 +326,83 @@ function findAlternatives(
     })
   }
   return alternatives
+}
+
+// 現在の学年の必修の科目（登録必須の区分の科目を含む）のうち，時間割に自動で登録する科目．
+// records と manualCourses は store の履修状況とデータベースにない科目（すべて）
+export function getRequiredCourses(
+  database,
+  config,
+  program,
+  hasAssignedYear,
+  records,
+  manualCourses,
+  currentYear,
+  currentTerm,
+) {
+  const conditions = [{ 科目区分1: '必修' }, ...getMustRegisterMatches(config.requirements)]
+  const taken = getTakenCodes(records, manualCourses)
+  const isSplit = (code) => database.filter((row) => row.科目コード === code.科目コード).length > 1
+
+  const toRegister = []
+  const selfRegisterNames = []
+  let working = records
+  const add = (code, term) => {
+    toRegister.push({ ...code, 学期: term })
+    taken.add(code.科目コード)
+    working = [...working, toRecord(code, currentYear, term)]
+  }
+  // 追加後も，春学期・秋学期とも登録上限を超えないか（学部のみ）
+  const withinCap = (code, term) => {
+    if (program !== '学部') return true
+    const yearRecords = [...working, toRecord(code, currentYear, term)].filter(
+      (record) => record.学年 === currentYear,
+    )
+    const yearManual = manualCourses.filter((manual) => manual.学年 === currentYear)
+    return ['春', '秋'].every(
+      (t) =>
+        getRegisteredCredits(database, config, yearRecords, yearManual, t).残り登録可能単位数 >= 0,
+    )
+  }
+
+  for (const term of getTargetTerms(currentTerm)) {
+    // 2. 必修の科目と登録必須の区分の科目を探す（必修を先にする）
+    const codes = []
+    for (const condition of conditions) {
+      const attributes = { ...condition, 開講期間: term }
+      if (hasAssignedYear) attributes.配当年次 = currentYear
+      for (const code of findCourses(database, attributes)) {
+        if (!codes.some((c) => isSameCourse(c, code))) codes.push(code)
+      }
+    }
+
+    for (const code of codes) {
+      // 3. 修得済み・登録済みの科目を除く
+      if (taken.has(code.科目コード)) continue
+      const content = getCourseContent(database, code)
+      const slotKeys = getSlotKeys(content)
+
+      // 4. 集中・インターネットの科目
+      if (slotKeys.length === 0) {
+        if (!isSplit(code)) add(code, term)
+        else if (!selfRegisterNames.includes(content.科目名)) selfRegisterNames.push(content.科目名)
+        continue
+      }
+
+      // 5. 開講コマがすべて空きコマに入る科目
+      const timetable = getTermTimetable(working, manualCourses, currentYear, term)
+      const freeSlotKeys = getFreeSlots(database, timetable.records, timetable.manualCourses).map(
+        (slot) => `${slot.開講曜日}-${slot.開講講時}`,
+      )
+      if (!slotKeys.every((key) => freeSlotKeys.includes(key))) continue
+      if (!withinCap(code, term)) continue
+      add(code, term)
+    }
+  }
+  return {
+    登録する科目の一覧: toRegister,
+    自分で登録が必要な必修の科目名の一覧: selfRegisterNames,
+  }
 }
 
 // records と manualCourses は store の履修状況とデータベースにない科目（すべて）．
