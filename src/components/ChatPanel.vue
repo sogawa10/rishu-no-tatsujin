@@ -94,13 +94,24 @@ function rowLabel(table, index) {
   return table.行の書式?.[index]?.ラベル
 }
 
-// メッセージが増えたら，一番下までスクロールする
+// メッセージが増えたら，増えた中で最初のシステムの発言の先頭までスクロールする．
+// 最初の表示と，システムの発言が増えていないときは，一番下までスクロールする
+const SCROLL_MARGIN = 8 // 発言の上に残す余白（px）
 const log = ref(null)
 watch(
   () => store.messages.length,
-  async () => {
+  async (length, oldLength = length) => {
     await nextTick()
-    if (log.value) log.value.scrollTop = log.value.scrollHeight
+    if (!log.value) return
+    const index = store.messages.findIndex(
+      (message, i) => i >= oldLength && message.送信者 === 'システム',
+    )
+    if (index === -1) {
+      log.value.scrollTop = log.value.scrollHeight
+      return
+    }
+    const top = log.value.children[index].getBoundingClientRect().top
+    log.value.scrollTop += top - log.value.getBoundingClientRect().top - SCROLL_MARGIN
   },
   { immediate: true },
 )
