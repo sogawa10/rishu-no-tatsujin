@@ -40,7 +40,11 @@ const dependencyFixtures = {
     if (id === '\0virtual:store-chat') {
       return `
         import { answerChat as realAnswer } from '/src/logic/chat.js'
-        export { getCourseListCandidates, parseCourseList } from '/src/logic/chat.js'
+        export {
+          getCourseListCandidates,
+          getQuestionExamples,
+          parseCourseList,
+        } from '/src/logic/chat.js'
         export const chatAnswers = new Map()
         export function answerChat(...args) {
           return chatAnswers.get(args[4]) ?? realAnswer(...args)
@@ -318,6 +322,22 @@ test('入力完了と次の年の4月に必修を登録し、クラス選択が�
   assert.equal(store.records.length, 1)
   assert.match(store.messages.at(-1).内容.文, /入力ありがとうございます．2年の必修科目を1件/u)
   assert.match(store.messages.at(-1).内容.文, /卒業論文Ⅰ.*「集中・インターネット」/u)
+  assert.ok(
+    store.messages
+      .at(-1)
+      .内容.文.endsWith(
+        [
+          '\n\nこのチャットでは履修について，以下のような質問ができます．',
+          '・ＣプログラミングⅠの概要を教えて',
+          '・ＣプログラミングⅠの得点分布は？',
+          '・プログラミングを学べる授業は？',
+          '・今年の時間割を組んで',
+          '・金曜を空けて',
+          '・この時間割で大丈夫？',
+          '・卒業まであと何単位？',
+        ].join('\n'),
+      ),
+  )
 
   const nextCourse = store.courseData.データベース.find((row) => row.科目名 === '解析学Ⅰ')
   requiredCourses.result = {
@@ -337,7 +357,7 @@ test('入力完了と次の年の4月に必修を登録し、クラス選択が�
     ],
   )
   assert.ok(store.records.some((row) => row.学年 === 3 && row.科目コード === nextCourse.科目コード))
-  assert.match(store.messages.at(-1).内容.文, /3年の必修科目を1件/u)
+  assert.equal(store.messages.at(-1).内容.文, '3年の必修科目を1件，時間割に登録しました．')
 })
 
 test('時間割の科目追加は登録結果を返し、重複とコマ衝突を防ぐ', () => {

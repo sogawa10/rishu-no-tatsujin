@@ -1,6 +1,6 @@
 /* =========================================================
    components.css — 共通パーツ（クラスを付けるだけで使える）
-   .px-window / .px-btn / .px-badge / .px-input / .px-bubble
+   .px-window / .px-btn / .px-badge / .px-row--warn / .px-input / .px-bubble
    ========================================================= */
 
 /* ---------- ウィンドウ（RPGのメッセージ枠風） ---------- */
@@ -140,6 +140,11 @@
   color: var(--color-text-sub);
   box-shadow: none;
   outline: 2px dashed var(--purple-400);
+}
+
+/* ---------- 表の行の強調（不足のある区分など） ---------- */
+.px-row--warn > td {
+  background: var(--course-required-bg);
 }
 
 /* ---------- 入力欄 ---------- */

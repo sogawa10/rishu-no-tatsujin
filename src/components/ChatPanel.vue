@@ -6,7 +6,8 @@
 //   { 送信者, 内容: { 文, 表, 入力欄, 時間割案 } }
 //   送信者     ：'ユーザー' または 'システム'
 //   内容.文    ：string または null
-//   内容.表    ：[{ 表題, 列, 行 }]（answerChat の出力の「表」と同じ形．ないときは空の配列）
+//   内容.表    ：[{ 表題, 列, 行, 行の書式?, ラベル? }]（answerChat の出力の「表」と同じ形．ないときは空の配列）
+//               行の書式：行ごとの { 深さ, 強調, ラベル }，ラベル：表題の横に付ける難易度ラベル
 //   内容.入力欄：{ 科目名, 学年, 学期 } または null
 //               registerPastCourses で見つからなかった科目の入力欄（ManualCourseForm）に渡す値
 //   内容.時間割案：{ 追加する科目の一覧, 外す科目の一覧, 学年, 時期 } または null
@@ -45,6 +46,17 @@ function onKeydown(event) {
 // 登録ボタンを表示する時間割案か（追加する科目か外す科目が1つ以上ある案だけ）
 function canRegisterPlan(plan) {
   return Boolean(plan?.追加する科目の一覧.length || plan?.外す科目の一覧.length)
+}
+
+// 難易度ラベルのバッジ（SlotDialog と同じ見た目）
+const LABEL_CLASSES = {
+  おすすめ: 'px-badge--recommend',
+  高難易度: 'px-badge--difficult',
+  データ不足: 'px-badge--nodata',
+}
+
+function rowLabel(table, index) {
+  return table.行の書式?.[index]?.ラベル
 }
 
 // メッセージが増えたら，一番下までスクロールする
@@ -86,7 +98,12 @@ watch(
               <caption v-if="table.表題">
                 【{{
                   table.表題
-                }}】
+                }}】<span
+                  v-if="LABEL_CLASSES[table.ラベル]"
+                  class="px-badge"
+                  :class="LABEL_CLASSES[table.ラベル]"
+                  >{{ table.ラベル }}</span
+                >
               </caption>
               <thead>
                 <tr>
@@ -94,8 +111,24 @@ watch(
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="(row, k) in table.行" :key="k">
-                  <td v-for="(value, l) in row" :key="l">{{ value }}</td>
+                <tr
+                  v-for="(row, k) in table.行"
+                  :key="k"
+                  :class="{ 'px-row--warn': table.行の書式?.[k]?.強調 }"
+                >
+                  <td
+                    v-for="(value, l) in row"
+                    :key="l"
+                    :style="l === 0 ? { '--depth': table.行の書式?.[k]?.深さ ?? 0 } : null"
+                  >
+                    {{ value }}
+                    <span
+                      v-if="l === 0 && LABEL_CLASSES[rowLabel(table, k)]"
+                      class="px-badge"
+                      :class="LABEL_CLASSES[rowLabel(table, k)]"
+                      >{{ rowLabel(table, k) }}</span
+                    >
+                  </td>
                 </tr>
                 <tr v-if="table.行.length === 0">
                   <td :colspan="table.列.length" class="chat-panel-table-empty">該当なし</td>
@@ -201,6 +234,10 @@ watch(
   border: 2px solid var(--color-outline);
   text-align: left;
   vertical-align: top;
+}
+/* 1列目は，区分の深さに応じて字下げする */
+.chat-panel-table td:first-child {
+  padding-left: calc(var(--sp-2) + var(--sp-4) * var(--depth, 0));
 }
 .chat-panel-table th {
   background: var(--purple-300);
