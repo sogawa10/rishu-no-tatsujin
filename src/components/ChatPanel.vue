@@ -7,7 +7,7 @@
 //   送信者     ：'ユーザー' または 'システム'
 //   内容.文    ：string または null
 //   内容.表    ：[{ 表題, 列, 行, 行の書式?, ラベル? }]（answerChat の出力の「表」と同じ形．ないときは空の配列）
-//               行の書式：行ごとの { 深さ, 強調, ラベル }
+//               行の書式：行ごとの { 深さ, 強調, ラベル }，ラベル：表題の横に付ける難易度ラベル
 //   内容.入力欄：{ 科目名, 学年, 学期 } または null
 //               registerPastCourses で見つからなかった科目の入力欄（ManualCourseForm）に渡す値
 //   内容.時間割案：{ 追加する科目の一覧, 外す科目の一覧, 学年, 時期 } または null
@@ -46,6 +46,17 @@ function onKeydown(event) {
 // 登録ボタンを表示する時間割案か（追加する科目か外す科目が1つ以上ある案だけ）
 function canRegisterPlan(plan) {
   return Boolean(plan?.追加する科目の一覧.length || plan?.外す科目の一覧.length)
+}
+
+// 難易度ラベルのバッジ（SlotDialog と同じ見た目）
+const LABEL_CLASSES = {
+  おすすめ: 'px-badge--recommend',
+  高難易度: 'px-badge--difficult',
+  データ不足: 'px-badge--nodata',
+}
+
+function rowLabel(table, index) {
+  return table.行の書式?.[index]?.ラベル
 }
 
 // メッセージが増えたら，一番下までスクロールする
@@ -87,7 +98,12 @@ watch(
               <caption v-if="table.表題">
                 【{{
                   table.表題
-                }}】
+                }}】<span
+                  v-if="LABEL_CLASSES[table.ラベル]"
+                  class="px-badge"
+                  :class="LABEL_CLASSES[table.ラベル]"
+                  >{{ table.ラベル }}</span
+                >
               </caption>
               <thead>
                 <tr>
@@ -106,6 +122,12 @@ watch(
                     :style="l === 0 ? { '--depth': table.行の書式?.[k]?.深さ ?? 0 } : null"
                   >
                     {{ value }}
+                    <span
+                      v-if="l === 0 && LABEL_CLASSES[rowLabel(table, k)]"
+                      class="px-badge"
+                      :class="LABEL_CLASSES[rowLabel(table, k)]"
+                      >{{ rowLabel(table, k) }}</span
+                    >
                   </td>
                 </tr>
                 <tr v-if="table.行.length === 0">

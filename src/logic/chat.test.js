@@ -839,7 +839,8 @@ test('answerChatは科目がある質問で得点分布を優先し，0％と欠
     [],
   )
   assert.ok(actual.文.includes('登録者数 30人'))
-  assert.ok(actual.文.includes('【ラベル】おすすめ'))
+  assert.doesNotMatch(actual.文, /ラベル/u)
+  assert.equal(actual.表[0].ラベル, 'おすすめ')
   assert.deepEqual(
     actual.表.map(({ 表題 }) => 表題),
     ['得点分布', '成績評価基準'],
@@ -921,10 +922,12 @@ test('同じ長さの異なる科目名が同時に出たときは科目を聞�
   assert.deepEqual(result.表, [])
 })
 
+const noFormat = { 深さ: 0, 強調: false, ラベル: null }
+
 test('単一の検索語を自然文から抽出し，情報工学専攻の実DBで推薦する', () => {
   const catalog = readDatabase('infoEngineering')
   assert.deepEqual(ask(catalog, '対話システムを学べる授業は？', '大学院').表, [
-    { 表題: '推薦科目', 列: ['科目名', '難易度ラベル'], 行: [['知識情報処理特論', '']] },
+    { 表題: '推薦科目', 列: ['科目名'], 行: [['知識情報処理特論']], 行の書式: [noFormat] },
   ])
 })
 
@@ -938,10 +941,9 @@ test('自然文の語の区切りを保持し，複数検索語の推薦を呼�
     '画像処理　機械学習 を 学べる授業は？',
   ]) {
     getLabelMock.mock.mockImplementationOnce(() => 'おすすめ')
-    assert.deepEqual(ask(catalog, question).表[0].行, [
-      ['横断演習（クラス2）', 'おすすめ'],
-      ['応用演習', ''],
-    ])
+    const [table] = ask(catalog, question).表
+    assert.deepEqual(table.行, [['横断演習（クラス2）'], ['応用演習']])
+    assert.deepEqual(table.行の書式, [{ ...noFormat, ラベル: 'おすすめ' }, noFormat])
   }
 })
 
@@ -973,7 +975,7 @@ test('推薦に履修状況を渡し，修得済みの科目を除外する', ()
     records,
     [],
   )
-  assert.deepEqual(result.表[0].行, [['応用演習', '']])
+  assert.deepEqual(result.表[0].行, [['応用演習']])
   assert.deepEqual(getEarnedCoursesMock.mock.calls.at(-1).arguments, [records, []])
   assert.deepEqual(getLabelMock.mock.calls.at(-1).arguments, [config, '学部', null, null])
 })
@@ -1384,6 +1386,7 @@ test('実DBの学部2学科で科目名を判定し，学部の評価区分を�
     const result = ask(catalog, `${name}の得点分布は？`)
     assert.match(result.文, new RegExp(`登録者数 ${count}人`))
     assert.ok(!result.文.includes('【ラベル】'))
+    assert.equal(result.表[0].ラベル, null)
     assert.deepEqual(
       result.表[0].行.map(([grade]) => grade),
       ['A', 'B', 'C', 'D', 'F'],
@@ -1542,7 +1545,7 @@ test('知識が足りないという前置きを除いて学習内容を推薦�
     '知識が足りないけど機械学習を学べる授業はある？',
     '数学が苦手だけれども、機械学習 データ分析を学べる授業は？',
   ]) {
-    assert.deepEqual(ask(catalog, question).表[0].行, [['応用演習', '']])
+    assert.deepEqual(ask(catalog, question).表[0].行, [['応用演習']])
   }
   assert.equal(checkTimetableMock.mock.callCount(), before)
 })
@@ -1649,7 +1652,7 @@ test('についてでも学びたい内容を尋ねる場合には推薦を返�
     '成績分析について教えて',
     '得点分布について学べる授業はある？',
   ]) {
-    assert.deepEqual(ask(catalog, question).表[0].行, [['応用演習', '']])
+    assert.deepEqual(ask(catalog, question).表[0].行, [['応用演習']])
   }
 })
 
@@ -1710,7 +1713,7 @@ test('学習内容に合う授業の有無を丁寧語で尋ねても推薦す�
   for (const question of ['機械学習の授業はありますか？', '機械学習の科目はありませんか？']) {
     const response = ask(catalog, question)
     assert.deepEqual(response.表, [
-      { 表題: '推薦科目', 列: ['科目名', '難易度ラベル'], 行: [['応用演習', '']] },
+      { 表題: '推薦科目', 列: ['科目名'], 行: [['応用演習']], 行の書式: [noFormat] },
     ])
   }
 })

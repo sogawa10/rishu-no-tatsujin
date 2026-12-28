@@ -266,7 +266,7 @@ export function getGradeInfo(database, config, program, courseKey) {
       ? grades.map((評価) => ({ 評価, 割合: scores[評価] ?? null }))
       : '得点分布のデータがありません．',
     成績評価基準: formatGradingCriteria(course.成績評価基準),
-    ラベル: label === 'なし' ? null : label,
+    ラベル: displayLabel(label),
   }
 }
 
@@ -487,13 +487,15 @@ function formatCourseAnswer(database, config, program, course, showGrades) {
     const tables = []
     if (登録者数 != null) text.push(`登録者数 ${登録者数}人`)
     if (typeof 得点分布 === 'string') text.push(`【得点分布】${得点分布}`)
-    if (ラベル) text.push(`【ラベル】${ラベル}`)
     if (Array.isArray(得点分布)) {
       tables.push({
         表題: '得点分布',
         列: ['評価', '割合'],
         行: 得点分布.map(({ 評価, 割合 }) => [評価, 割合 == null ? '－' : `${割合}%`]),
+        ラベル,
       })
+    } else if (ラベル) {
+      text.push(`【ラベル】${ラベル}`)
     }
     return chatReply(text.join('\n'), [...tables, criteria])
   }
@@ -524,6 +526,11 @@ function nameFromCourseKey(database, courseKey) {
 // 「選択・A・Ⅰ」のような区分の，一番下の区分名
 function categoryName(category) {
   return category.split('・').at(-1)
+}
+
+// 表に付ける難易度ラベル（付けない場合は null）
+function displayLabel(label) {
+  return label === 'なし' ? null : label
 }
 
 function rowFormat({ 深さ = 0, 強調 = false, ラベル = null }) {
@@ -686,11 +693,9 @@ export function answerChat(
     return chatReply('学びたい内容に合う未修得の科目です．', [
       {
         表題: '推薦科目',
-        列: ['科目名', '難易度ラベル'],
-        行: courses.map(({ クラス, 科目名, ラベル }) => [
-          courseDisplayName(科目名, クラス),
-          ラベル === 'なし' ? '' : ラベル,
-        ]),
+        列: ['科目名'],
+        行: courses.map(({ クラス, 科目名 }) => [courseDisplayName(科目名, クラス)]),
+        行の書式: courses.map(({ ラベル }) => rowFormat({ ラベル: displayLabel(ラベル) })),
       },
     ])
   }
