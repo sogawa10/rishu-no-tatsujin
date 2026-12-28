@@ -1,5 +1,10 @@
 import { defineStore } from 'pinia'
-import { answerChat, getCourseListCandidates, parseCourseList } from '../logic/chat.js'
+import {
+  answerChat,
+  getCourseListCandidates,
+  getQuestionExamples,
+  parseCourseList,
+} from '../logic/chat.js'
 import { getCourseContent, isSameCourse, loadData, toCodeObject } from '../logic/courseData.js'
 import { getRequiredCourses } from '../logic/planner.js'
 import { canAddCourse } from '../logic/timetable.js'
@@ -225,7 +230,15 @@ function registrationResult(store, term, course) {
   )
 }
 
-function registerRequiredCourses(store, intro = '') {
+function questionGuide({ データベース, 設定ファイル, 課程 }) {
+  const examples = getQuestionExamples(データベース, 設定ファイル, 課程)
+  return [
+    '\n\nこのチャットでは履修について，以下のような質問ができます．',
+    ...examples.map((example) => `・${example}`),
+  ].join('\n')
+}
+
+function registerRequiredCourses(store, intro = '', outro = '') {
   const { データベース, 設定ファイル, 課程, 配当年次の有無 } = store.courseData
   const year = store.meta.現在の学年
   const { 登録する科目の一覧, 自分で登録が必要な必修の科目名の一覧 } = getRequiredCourses(
@@ -251,7 +264,7 @@ function registerRequiredCourses(store, intro = '') {
       '「集中・インターネット」欄から自分のクラスを登録してください．'
     if (!配当年次の有無) message += '配当年次に注意して，今の学年の科目だけを登録してください．'
   }
-  store.messages.push(systemMessage(message))
+  store.messages.push(systemMessage(message + outro))
 }
 
 export const useStore = defineStore('main', {
@@ -366,7 +379,7 @@ export const useStore = defineStore('main', {
       if (this.meta?.修得済み科目の入力状況 !== '入力中') return
       this.$patch(() => {
         this.meta.修得済み科目の入力状況 = '完了'
-        registerRequiredCourses(this, '入力ありがとうございます．')
+        registerRequiredCourses(this, '入力ありがとうございます．', questionGuide(this.courseData))
       })
     },
 

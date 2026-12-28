@@ -332,11 +332,40 @@ export function recommendCourse(database, config, program, searchText, records) 
     (a, b) => b.matchCount - a.matchCount || Number(b.matchesName) - Number(a.matchesName),
   )
 
-  return candidates.slice(0, 5).map(({ courseKey, course }) => ({
+  // クラス違いの科目は最初の1件だけを残す
+  const codes = new Set()
+  const distinct = candidates.filter(({ courseKey: { 科目コード } }) => {
+    if (codes.has(科目コード)) return false
+    codes.add(科目コード)
+    return true
+  })
+
+  return distinct.slice(0, 5).map(({ courseKey, course }) => ({
     ...courseKey,
     科目名: course.科目名,
     ラベル: getLabel(config, program, course.登録者数 ?? null, course.得点分布 ?? null),
   }))
+}
+
+// 挨拶や「以上」への返答で示す質問の例．科目は概要と得点分布があるものを選ぶ
+export function getQuestionExamples(database, config, program) {
+  const graduate = program === '大学院'
+  const topic = graduate ? 'ネットワーク' : 'プログラミング'
+  const hasDetails = (course) => Boolean(course?.概要) && course.得点分布 != null
+  const example =
+    recommendCourse(database, config, program, topic, [])
+      .map((courseKey) => getCourseContent(database, courseKey))
+      .find(hasDetails) ?? database.find(hasDetails)
+  const name = example?.科目名 ?? '科目名'
+  return [
+    `${name}の概要を教えて`,
+    `${name}の得点分布は？`,
+    `${topic}を学べる授業は？`,
+    '今年の時間割を組んで',
+    '金曜を空けて',
+    'この時間割で大丈夫？',
+    `${graduate ? '修了' : '卒業'}まであと何単位？`,
+  ]
 }
 
 function includesCourseName(question, name, omitParentheses) {
@@ -415,22 +444,6 @@ function requestedFreeDays(question) {
   const additionalDay = question.match(ANOTHER_FREE_DAY)?.[1]
   if (days.length && additionalDay) days.push(additionalDay)
   return [...new Set(days)]
-}
-
-function questionExamples(database, program) {
-  const example =
-    database.find((course) => course.科目名 === '知識情報処理特論') ??
-    database.find((course) => course.クラス == null)
-  const name = example?.科目名 ?? '科目名'
-  const goal = program === '大学院' ? '修了' : '卒業'
-  return [
-    `${name}の概要を教えて`,
-    `${name}の得点分布は？`,
-    '対話システムを学べる授業は？',
-    '今年の時間割を組んで',
-    'この時間割で大丈夫？',
-    `${goal}まであと何単位？`,
-  ]
 }
 
 function displayValue(value) {
@@ -591,8 +604,9 @@ export function answerChat(
   const normalized = greeting ? input.slice(greeting.length).replace(GREETING_SEPARATOR, '') : input
   if (greeting && !normalized) {
     return chatReply(
-      `${greeting}．履修について，以下のような質問ができます．\n\n${questionExamples(
+      `${greeting}．履修について，以下のような質問ができます．\n\n${getQuestionExamples(
         database,
+        config,
         program,
       )
         .map((example) => `・${example}`)
@@ -671,7 +685,7 @@ export function answerChat(
   }
 
   return chatReply(
-    `${questionExamples(database, program)
+    `${getQuestionExamples(database, config, program)
       .map((example) => `「${example}」`)
       .join('')}のように質問してください．`,
   )

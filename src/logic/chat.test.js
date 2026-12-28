@@ -48,6 +48,7 @@ const {
   getCourseInfo,
   getGradeInfo,
   recommendCourse,
+  getQuestionExamples,
   answerChat,
 } = await import('./chat.js')
 
@@ -493,6 +494,55 @@ test('修得済みの識別子だけを除外し，同一コードの別クラ�
   assert.deepEqual(getEarnedCoursesMock.mock.calls.at(-1).arguments, [records, []])
 })
 
+test('同じ科目コードのクラス違いは最初の1件だけを推薦し，その後で5件に絞る', () => {
+  const catalog = [
+    course('演習A', 101, 1),
+    course('演習A', 101, 2),
+    course('演習A', 101, 3),
+    ...Array.from({ length: 5 }, (_, index) => course('演習B', index + 201)),
+  ]
+  const result = recommendCourse(catalog, {}, '学部', '演習', [])
+  assert.deepEqual(
+    result.map(({ 科目コード, クラス }) => ({ 科目コード, クラス })),
+    [key(101, 1), key(201), key(202), key(203), key(204)],
+  )
+})
+
+test('質問の例は，推薦順で最初の概要と得点分布がある科目と課程に合わせて作る', () => {
+  const scores = { A: 50 }
+  const catalog = [
+    { ...course('線形代数学Ⅰ', 101), 概要: '行列', 得点分布: scores },
+    { ...course('プログラミングⅠ', 102), 概要: '基礎', 得点分布: null },
+    { ...course('プログラミングⅡ', 103), 概要: null, 得点分布: scores },
+    { ...course('プログラミングⅢ', 104), 概要: '応用', 得点分布: scores },
+  ]
+  assert.deepEqual(getQuestionExamples(catalog, {}, '学部'), [
+    'プログラミングⅢの概要を教えて',
+    'プログラミングⅢの得点分布は？',
+    'プログラミングを学べる授業は？',
+    '今年の時間割を組んで',
+    '金曜を空けて',
+    'この時間割で大丈夫？',
+    '卒業まであと何単位？',
+  ])
+  const graduate = getQuestionExamples(catalog, {}, '大学院')
+  assert.equal(graduate[0], '線形代数学Ⅰの概要を教えて')
+  assert.equal(graduate[2], 'ネットワークを学べる授業は？')
+  assert.equal(graduate.at(-1), '修了まであと何単位？')
+})
+
+test('実DBの3学科・専攻で，質問の例に使う科目を選ぶ', () => {
+  for (const [department, program, name] of [
+    ['intelligent', '学部', 'ＣプログラミングⅠ'],
+    ['systemDesign', '学部', 'プログラミングＪａｖａⅠ'],
+    ['infoEngineering', '大学院', '計算機アーキテクチャ特論'],
+  ]) {
+    const catalog = readDatabase(department)
+    if (program === '学部') catalog.push(...readDatabase('doshisha'))
+    assert.equal(getQuestionExamples(catalog, {}, program)[0], `${name}の概要を教えて`)
+  }
+})
+
 test('6件以上の候補から上位5件を返し，採用した科目だけのラベルを取得する', () => {
   const catalog = Array.from({ length: 7 }, (_, index) => course('演習', index + 101))
   const labelCallsBefore = getLabelMock.mock.callCount()
@@ -561,7 +611,7 @@ const ask = (catalog, question, program = '学部') =>
   answerChat(catalog, {}, program, program === '学部', question, {}, [], [])
 
 test('単独の挨拶に挨拶と実在科目・課程に合った質問例を返す', () => {
-  const catalog = [course('知識情報処理特論', 101)]
+  const catalog = [{ ...course('知識情報処理特論', 101), 概要: '概要', 得点分布: { A: 50 } }]
   for (const greeting of [
     'こんにちは',
     'こんばんは',
@@ -576,7 +626,7 @@ test('単独の挨拶に挨拶と実在科目・課程に合った質問例を�
     assert.match(answer.文, /修了まであと何単位？/u)
     assert.deepEqual(answer.表, [])
   }
-  assert.match(ask([course('線形代数学Ⅰ', 102)], 'こんにちは').文, /線形代数学Ⅰの概要/u)
+  assert.match(ask(catalog, 'こんにちは').文, /\n・金曜を空けて\n/u)
   assert.match(ask([], 'こんにちは').文, /卒業まであと何単位？/u)
 })
 
