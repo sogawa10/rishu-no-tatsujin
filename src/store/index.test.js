@@ -116,7 +116,10 @@ test('過去の修得科目を登録し、未登録の科目とクラス候補�
   assert.match(confirmation.内容.文, /1年春学期の科目を1件登録しました/u)
   assert.deepEqual(unknownCourse.内容.入力欄, { 学年: 1, 学期: '春', 科目名: '未登録演習' })
   assert.match(classCandidates.内容.文, /クラス14/u)
-  assert.match(unknownCourse.内容.文, /\n例）1年春学期\n正しい科目名$/u)
+  assert.equal(
+    unknownCourse.内容.文,
+    '「未登録演習」がデータベースに見つかりませんでした．科目名を間違えた場合は，この入力欄は使わずに，学年（または学年・学期）と正しい科目名をもう一度送ってください．\n例）1年春学期\n正しい科目名',
+  )
   assert.match(classCandidates.内容.文, /\n例）1年春学期\n卒業論文/u)
 
   store.sendMessage('1年春学期\n情報工学概論Ⅰ')
@@ -210,7 +213,10 @@ test('1行目が学年だけの場合は、科目の開講期間の学期に登�
     学期: null,
     科目名: 'Academic English for Science 2',
   })
-  assert.match(unknown.文, /\n例）1年\n正しい科目名$/u)
+  assert.equal(
+    unknown.文,
+    '「Academic English for Science 2」がデータベースに見つかりませんでした．科目名を間違えた場合は，この入力欄は使わずに，学年（または学年・学期）と正しい科目名をもう一度送ってください．\n例）1年\n正しい科目名',
+  )
   assert.match(needsClass.文, /\n例）1年\n建学の精神とキリスト教 クラス501$/u)
 
   store.sendMessage('1年\n建学の精神とキリスト教 クラス505')
@@ -267,17 +273,22 @@ test('学年だけの入力では、現在より前の学期でない科目を�
   ])
 })
 
-test('学年だけの入力でも、その学年の春学期が現在より前でなければ送り直しを求める', () => {
+test('1行目が読み取れない場合や、現在より前でない場合は送り直しを求める', () => {
   for (const [year, month, input] of [
     [1, '4月', '1年'],
     [2, '4月', '2年'],
     [2, '9月', '3年'],
+    [2, '4月', '3年'],
+    [2, '4月', 'あいう'],
   ]) {
     const store = useStore(createPinia())
     store.initState(affiliation, year, month)
     store.sendMessage(`${input}\n情報工学概論Ⅰ`)
     assert.deepEqual(store.records, [])
-    assert.match(store.messages.at(-1).内容.文, /送り直してください/u)
+    assert.equal(
+      store.messages.at(-1).内容.文,
+      '1行目に現在より前の学年（例：1年）または学年・学期（例：1年春学期）を書いて送り直してください．',
+    )
   }
 })
 

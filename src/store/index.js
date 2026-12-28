@@ -339,7 +339,7 @@ export const useStore = defineStore('main', {
       if (!isPastTerm(this.meta, year, term ?? '春')) {
         this.messages.push(
           systemMessage(
-            '1行目に現在より前の学年・学期（例：1年春学期）を書いて送り直してください．',
+            '1行目に現在より前の学年（例：1年）または学年・学期（例：1年春学期）を書いて送り直してください．',
           ),
         )
         return
@@ -375,7 +375,7 @@ export const useStore = defineStore('main', {
           state.messages.push(
             systemMessage(
               `「${name}」がデータベースに見つかりませんでした．` +
-                '科目名を間違えた場合は，この入力欄は使わずに，学年・学期と正しい科目名をもう一度送ってください．' +
+                '科目名を間違えた場合は，この入力欄は使わずに，学年（または学年・学期）と正しい科目名をもう一度送ってください．' +
                 `\n例）${heading}\n正しい科目名`,
               [],
               { 学年: year, 学期: term, 科目名: name },
