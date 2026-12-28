@@ -111,11 +111,13 @@ test('過去の修得科目を登録し、未登録の科目とクラス候補�
   store.sendMessage('2年春学期\n情報工学概論Ⅰ')
   assert.equal(store.records.length, 0)
 
-  store.sendMessage('1年春学期\n情報工学概論Ⅰ、未登録演習、卒業論文Ｉ')
+  store.sendMessage('1年春学期\n情報工学概論Ⅰ\n未登録演習\n卒業論文Ｉ')
   const [confirmation, unknownCourse, classCandidates] = store.messages.slice(-3)
   assert.match(confirmation.内容.文, /1年春学期の科目を1件登録しました/u)
   assert.deepEqual(unknownCourse.内容.入力欄, { 学年: 1, 学期: '春', 科目名: '未登録演習' })
   assert.match(classCandidates.内容.文, /クラス14/u)
+  assert.match(unknownCourse.内容.文, /\n例）1年春学期\n正しい科目名$/u)
+  assert.match(classCandidates.内容.文, /\n例）1年春学期\n卒業論文/u)
 
   store.sendMessage('1年春学期\n情報工学概論Ⅰ')
   assert.deepEqual(store.records, [{ 学年: 1, 学期: '春', ...course, 修得状況: '修得' }])
@@ -143,7 +145,7 @@ test('過去の修得科目を登録し、未登録の科目とクラス候補�
 
 test('過去の科目をすべて特定できた場合も、実際に追加した件数だけ通知する', () => {
   const store = start()
-  store.sendMessage('1年春学期\n情報工学概論Ⅰ、解析学Ⅰ、情報工学概論Ⅰ')
+  store.sendMessage('1年春学期\n情報工学概論Ⅰ\n解析学Ⅰ\n情報工学概論Ⅰ')
 
   assert.equal(store.records.length, 2)
   assert.deepEqual(store.messages.at(-1), {
@@ -157,12 +159,126 @@ test('過去の科目をすべて特定できた場合も、実際に追加し�
   })
 
   const messageCount = store.messages.length
-  store.sendMessage('1年春学期\n情報工学概論Ⅰ、解析学Ⅰ')
+  store.sendMessage('1年春学期\n情報工学概論Ⅰ\n解析学Ⅰ')
   assert.equal(store.records.length, 2)
   assert.deepEqual(
     store.messages.slice(messageCount).map((message) => message.送信者),
     ['ユーザー'],
   )
+})
+
+const systemTexts = (store, from) =>
+  store.messages
+    .slice(from)
+    .filter(({ 送信者 }) => 送信者 === 'システム')
+    .map(({ 内容 }) => 内容.文)
+
+test('1行目が学年だけの場合は、科目の開講期間の学期に登録し、学期ごとの件数を伝える', async () => {
+  const pinia = createPinia()
+  const store = start(pinia)
+  assert.match(store.messages[0].内容.文, /1行目に学年（例：1年）または学年・学期/u)
+  store.sendMessage(
+    [
+      '1年',
+      '情報工学概論Ⅰ',
+      '情報工学概論Ⅱ',
+      '解析学Ⅰ',
+      '線形代数学Ⅰ',
+      'Academic English for Science 2',
+      '建学の精神とキリスト教',
+    ].join('\n'),
+  )
+
+  const nameOf = (row) =>
+    store.courseData.データベース.find(({ 科目コード }) => 科目コード === row.科目コード).科目名
+  assert.deepEqual(
+    store.records.map((row) => [nameOf(row), row.学年, row.学期, row.修得状況]),
+    [
+      ['情報工学概論Ⅰ', 1, '春', '修得'],
+      ['情報工学概論Ⅱ', 1, '秋', '修得'],
+      ['解析学Ⅰ', 1, '春', '修得'],
+      ['線形代数学Ⅰ', 1, '春', '修得'],
+    ],
+  )
+  const [result, unknown, needsClass] = store.messages.slice(-3).map(({ 内容 }) => 内容)
+  assert.equal(
+    result.文,
+    '1年の科目を4件登録しました（春学期3件，秋学期1件）．続けて次の学年を送るか，すべて送り終えたら「以上」と送ってください．',
+  )
+  assert.deepEqual(unknown.入力欄, {
+    学年: 1,
+    学期: null,
+    科目名: 'Academic English for Science 2',
+  })
+  assert.match(unknown.文, /\n例）1年\n正しい科目名$/u)
+  assert.match(needsClass.文, /\n例）1年\n建学の精神とキリスト教 クラス501$/u)
+
+  store.sendMessage('1年\n建学の精神とキリスト教 クラス505')
+  assert.match(store.messages.at(-1).内容.文, /^1年の科目を1件登録しました（秋学期1件）．/u)
+
+  // 再読み込みしても，学期を選ぶ入力欄を表示する
+  const restoredPinia = createPinia()
+  const restored = useStore(restoredPinia)
+  assert.equal(restored.restoreState(), true)
+  assert.deepEqual(restored.messages, store.messages)
+  const { default: ChatPanel } = await vite.ssrLoadModule('/src/components/ChatPanel.vue')
+  const html = await renderToString(createSSRApp(ChatPanel).use(restoredPinia))
+  assert.match(html, /1年の修得済み科目/u)
+  assert.match(html, /春学期<\/option>.*秋学期<\/option>/u)
+
+  const manual = manualCourse({
+    科目名: 'Academic English for Science 2',
+    学年: 1,
+    学期: '秋',
+    開講曜日: null,
+    開講講時: null,
+    修得状況: '修得',
+  })
+  assert.equal(store.addManualCourse(manual), 'できる')
+  const count = store.messages.length
+  store.sendMessage('1年\nAcademic English for Science 2')
+  assert.deepEqual(systemTexts(store, count), [])
+})
+
+test('学年だけの入力では、現在より前の学期でない科目を登録せずに伝える', () => {
+  const store = useStore(createPinia())
+  store.initState(affiliation, 2, '9月')
+  const names = ['春', '秋'].map(
+    (term) =>
+      store.courseData.データベース.find(
+        (row) => row.配当年次 === 2 && row.開講期間 === term && row.クラス == null,
+      ).科目名,
+  )
+  let count = store.messages.length
+  store.sendMessage(`2年\n${names.join('\n')}\n${names[1]}`)
+  assert.deepEqual(
+    store.records.map((row) => [row.学年, row.学期]),
+    [[2, '春']],
+  )
+  assert.deepEqual(systemTexts(store, count), [
+    '2年の科目を1件登録しました（春学期1件）．続けて次の学年を送るか，すべて送り終えたら「以上」と送ってください．',
+    `${names[1]}は2年秋学期の科目のため，まだ登録できません．`,
+  ])
+
+  count = store.messages.length
+  store.sendMessage(`2年\n${names[1]}`)
+  assert.deepEqual(systemTexts(store, count), [
+    `${names[1]}は2年秋学期の科目のため，まだ登録できません．`,
+  ])
+})
+
+test('学年だけの入力でも、その学年の春学期が現在より前でなければ送り直しを求める', () => {
+  for (const [year, month, input] of [
+    [1, '4月', '1年'],
+    [2, '4月', '2年'],
+    [2, '9月', '3年'],
+  ]) {
+    const store = useStore(createPinia())
+    store.initState(affiliation, year, month)
+    store.sendMessage(`${input}\n情報工学概論Ⅰ`)
+    assert.deepEqual(store.records, [])
+    assert.match(store.messages.at(-1).内容.文, /送り直してください/u)
+  }
 })
 
 test('「以上」の後は質問への回答を文と表で保存する', () => {

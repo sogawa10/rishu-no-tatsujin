@@ -4,9 +4,9 @@ import { useStore } from '../store'
 import { getCategoryOptions } from '../logic/credits.js'
 
 // 時間割から開くときは term・day・period を渡す（「集中・インターネット」欄は day と period が null）．
-// チャットから開くときは name・grade・term を渡す
+// チャットから開くときは name・grade・term を渡す（term が null の場合は，この入力欄で学期を選ぶ）
 const props = defineProps({
-  term: { type: String, required: true }, // '春' または '秋'
+  term: { type: [String, null], required: true }, // '春' または '秋'
   day: { type: String, default: null }, // '月'～'土'
   period: { type: Number, default: null }, // 1～7
   name: { type: String, default: null }, // データベースで見つからなかった科目名
@@ -31,11 +31,22 @@ const credits = ref(null)
 const categories = ref({ 科目区分1: null, 科目区分2: null, 科目区分3: null, 科目区分4: null })
 const intensiveDay = ref(null) // '集中' または 'インターネット'
 
+const selectedTerm = ref(null) // '春' または '秋'（term が null の場合に選ぶ）
+const courseTerm = computed(() => props.term ?? selectedTerm.value)
+
+// 選べる学期：修得した学年の，現在より前の学期
+const pastTerms = computed(() => {
+  const { 現在の学年: year, 現在の時期: month } = store.meta
+  if (props.grade < year) return ['春', '秋']
+  return props.grade === year && month === '9月' ? ['春'] : []
+})
+
 const courseName = computed(() => (fromChat.value ? props.name : inputName.value.trim()))
 
 const canSubmit = computed(
   () =>
     courseName.value !== '' &&
+    courseTerm.value !== null &&
     credits.value !== null &&
     categories.value.科目区分1 !== null &&
     (!fromIntensive.value || intensiveDay.value !== null),
@@ -63,7 +74,7 @@ function submit() {
     単位: credits.value,
     ...categories.value,
     学年: fromChat.value ? props.grade : store.meta.現在の学年,
-    学期: props.term,
+    学期: courseTerm.value,
     開講曜日: days,
     開講講時: periods,
     修得状況: fromChat.value ? '修得' : '履修中',
@@ -82,7 +93,7 @@ function submit() {
   <p v-if="registered" class="manual-form manual-form-done">「{{ courseName }}」を登録しました．</p>
   <form v-else class="manual-form" @submit.prevent="submit">
     <template v-if="fromChat">
-      <p class="manual-form-info">{{ grade }}年{{ term }}学期の修得済み科目</p>
+      <p class="manual-form-info">{{ grade }}年{{ term ? `${term}学期` : '' }}の修得済み科目</p>
       <p class="manual-form-name">{{ name }}</p>
     </template>
     <template v-else>
@@ -94,6 +105,13 @@ function submit() {
     </template>
 
     <div class="manual-form-fields">
+      <label v-if="term === null">
+        <span class="px-label">学期</span>
+        <select v-model="selectedTerm" class="px-select">
+          <option :value="null" disabled>未選択</option>
+          <option v-for="t in pastTerms" :key="t" :value="t">{{ t }}学期</option>
+        </select>
+      </label>
       <label v-if="fromIntensive">
         <span class="px-label">開講曜日</span>
         <select v-model="intensiveDay" class="px-select">

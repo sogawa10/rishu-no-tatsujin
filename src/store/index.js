@@ -68,9 +68,26 @@ function resultKey(course) {
 function pastCoursesPrompt(meta) {
   return (
     `${meta.所属}に所属の${meta.現在の学年}年${currentTerm(meta)}学期ですね．` +
-    '過去に修得した科目を，学年・学期ごとに教えてください．' +
-    '1行目に学年・学期（例：1年春学期），2行目以降に科目名を書いてください．' +
+    '過去に修得した科目を，学年ごと（または学年・学期ごと）に教えてください．' +
+    '1行目に学年（例：1年）または学年・学期（例：1年春学期），' +
+    '2行目以降に科目名を1行に1つずつ書いてください．' +
     'すべて送り終えたら「以上」と送ってください．'
+  )
+}
+
+// 過去の科目を登録した件数を伝える文．term が null（学年のみの入力）の場合は，学期ごとの件数を書く
+function pastCoursesResult(year, term, counts) {
+  const total = counts.春 + counts.秋
+  if (term) {
+    return (
+      `${year}年${term}学期の科目を${total}件登録しました．` +
+      '続けて次の学期を送るか，すべて送り終えたら「以上」と送ってください．'
+    )
+  }
+  const details = ['春', '秋'].filter((t) => counts[t] > 0).map((t) => `${t}学期${counts[t]}件`)
+  return (
+    `${year}年の科目を${total}件登録しました（${details.join('，')}）．` +
+    '続けて次の学年を送るか，すべて送り終えたら「以上」と送ってください．'
   )
 }
 
@@ -318,7 +335,8 @@ export const useStore = defineStore('main', {
         見つからなかった科目名の一覧: notFound,
         クラスを選ぶ必要がある科目名の一覧: needsClass,
       } = parseCourseList(データベース, input)
-      if (!isPastTerm(this.meta, year, term)) {
+      // 1行目が学年のみの場合，term は null
+      if (!isPastTerm(this.meta, year, term ?? '春')) {
         this.messages.push(
           systemMessage(
             '1行目に現在より前の学年・学期（例：1年春学期）を書いて送り直してください．',
@@ -327,32 +345,38 @@ export const useStore = defineStore('main', {
         return
       }
 
+      const heading = term ? `${year}年${term}学期` : `${year}年`
       this.$patch((state) => {
-        const previousCount = state.records.length
+        const counts = { 春: 0, 秋: 0 }
+        const notYet = new Set()
         for (const course of found) {
           if (state.records.some((row) => isSameCourse(row, course))) continue
-          state.records.push({ 学年: year, 学期: term, ...course, 修得状況: '修得' })
-        }
-
-        const addedCount = state.records.length - previousCount
-        if (addedCount > 0) {
-          state.messages.push(
-            systemMessage(
-              `${year}年${term}学期の科目を${addedCount}件登録しました．` +
-                '続けて次の学期を送るか，すべて送り終えたら「以上」と送ってください．',
-            ),
-          )
-        }
-
-        for (const name of new Set(notFound)) {
-          if (state.manualCourses.some((row) => sameTerm(row, year, term) && row.科目名 === name)) {
+          const { 科目名, 開講期間 } = getCourseContent(データベース, course)
+          const courseTerm = term ?? 開講期間
+          if (!isPastTerm(this.meta, year, courseTerm)) {
+            notYet.add(`${科目名}は${year}年${courseTerm}学期の科目のため，まだ登録できません．`)
             continue
           }
+          state.records.push({ 学年: year, 学期: courseTerm, ...course, 修得状況: '修得' })
+          counts[courseTerm]++
+        }
+
+        if (counts.春 + counts.秋 > 0) {
+          state.messages.push(systemMessage(pastCoursesResult(year, term, counts)))
+        }
+        if (notYet.size) state.messages.push(systemMessage([...notYet].join('\n')))
+
+        for (const name of new Set(notFound)) {
+          const registered = state.manualCourses.some(
+            (row) =>
+              row.学年 === year && (term === null || row.学期 === term) && row.科目名 === name,
+          )
+          if (registered) continue
           state.messages.push(
             systemMessage(
               `「${name}」がデータベースに見つかりませんでした．` +
                 '科目名を間違えた場合は，この入力欄は使わずに，学年・学期と正しい科目名をもう一度送ってください．' +
-                `\n例）${year}年${term}学期\n正しい科目名`,
+                `\n例）${heading}\n正しい科目名`,
               [],
               { 学年: year, 学期: term, 科目名: name },
             ),
@@ -368,7 +392,7 @@ export const useStore = defineStore('main', {
           state.messages.push(
             systemMessage(
               `「${name}」の候補から科目名とクラスを選んで送り直してください．` +
-                `\n候補：${options.join('、')}\n例）${year}年${term}学期\n${example}`,
+                `\n候補：${options.join('、')}\n例）${heading}\n${example}`,
             ),
           )
         }

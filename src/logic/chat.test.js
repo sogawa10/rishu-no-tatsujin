@@ -73,8 +73,9 @@ const database = Object.freeze([
 const readDatabase = (name) =>
   JSON.parse(readFileSync(new URL(`../data/${name}.json`, import.meta.url), 'utf8'))
 
-test('全角・半角，科目名の中の空白，改行と各種区切りを吸収する', () => {
-  const input = ' ２ 年　秋 学期 \r\n 情報　処理 I, 画像処理，ﾌﾟﾛｸﾞﾗﾐﾝｸﾞ(基礎) 、\r\n画像処理'
+test('全角・半角，科目名の中と行の前後の空白，改行の種類，空の行を吸収する', () => {
+  const input =
+    ' ２ 年　秋 学期 \r\n 情報　処理 I\r\n\r\n画像処理　\nﾌﾟﾛｸﾞﾗﾐﾝｸﾞ(基礎) \n　\n画像処理\n'
   assert.deepEqual(parseCourseList(database, input), {
     学年: 2,
     学期: '秋',
@@ -96,7 +97,7 @@ test('括弧省略で一意に一致した科目はクラスも返す', () => {
 })
 
 test('括弧省略で複数の科目になる場合は選ばず，括弧込みの一致を認める', () => {
-  const parsed = parseCourseList(database, '1年春学期\n宗教学 宗教学(2) 宗教学（３）')
+  const parsed = parseCourseList(database, '1年春学期\n宗教学\n宗教学(2)\n宗教学（３）')
   assert.deepEqual(parsed.見つかった科目の科目コードの一覧, [key(106)])
   assert.deepEqual(parsed.見つからなかった科目名の一覧, ['宗教学（３）'])
   assert.deepEqual(parsed.クラスを選ぶ必要がある科目名の一覧, ['宗教学'])
@@ -104,39 +105,72 @@ test('括弧省略で複数の科目になる場合は選ばず，括弧込み�
 
 test('同名・同一コードの複数クラスと別コードの同名科目を確定しない', () => {
   const sameName = [...database, course('研究演習', 201), course('情報処理Ⅰ', 202)]
-  const parsed = parseCourseList(sameName, '1年春学期\n研究演習,情報処理I')
+  const parsed = parseCourseList(sameName, '1年春学期\n研究演習\n情報処理I')
   assert.deepEqual(parsed.見つかった科目の科目コードの一覧, [])
   assert.deepEqual(parsed.見つからなかった科目名の一覧, [])
   assert.deepEqual(parsed.クラスを選ぶ必要がある科目名の一覧, ['研究演習', '情報処理I'])
 })
 
-test('空白を含む既知の英語名は，前方が別の科目名でも最長の完全一致で扱う', () => {
-  const parsed = parseCourseList(database, '1年春学期\nＤａｔａ　Science  情報処理Ⅰ')
+test('空白を含む英語名は，前方が別の科目名でも1行全体で照合する', () => {
+  const parsed = parseCourseList(database, '1年春学期\nＤａｔａ　Science\n情報処理Ⅰ')
   assert.deepEqual(parsed.見つかった科目の科目コードの一覧, [key(109), key(101)])
   assert.deepEqual(parsed.見つからなかった科目名の一覧, [])
 })
 
 test('曖昧な複数語の科目名は入力の表記を維持して返す', () => {
-  const parsed = parseCourseList(database, '1年春学期\nEnglish　 Seminar,情報処理Ⅰ')
+  const parsed = parseCourseList(database, '1年春学期\nEnglish　 Seminar\n情報処理Ⅰ')
   assert.deepEqual(parsed.見つかった科目の科目コードの一覧, [key(101)])
   assert.deepEqual(parsed.見つからなかった科目名の一覧, [])
   assert.deepEqual(parsed.クラスを選ぶ必要がある科目名の一覧, ['English　 Seminar'])
 })
 
-test('科目名は改行やコンマをまたいで結合しない', () => {
-  const parsed = parseCourseList(database, '1年春学期\nData,Science\nData\nScience')
-  assert.deepEqual(parsed.見つかった科目の科目コードの一覧, [key(108), key(108)])
-  assert.deepEqual(parsed.見つからなかった科目名の一覧, ['Science', 'Science'])
+test('1行を1科目とし，空白やコンマでは区切らず，改行をまたいで結合しない', () => {
+  const lines = ['Data,Science', 'Data 情報処理Ⅰ', 'Data', 'Science', '研究演習、Data']
+  const parsed = parseCourseList(database, `1年春学期\n${lines.join('\n')}`)
+  assert.deepEqual(parsed.見つかった科目の科目コードの一覧, [key(108)])
+  assert.deepEqual(
+    parsed.見つからなかった科目名の一覧,
+    lines.filter((line) => line !== 'Data'),
+  )
+  assert.deepEqual(parsed.クラスを選ぶ必要がある科目名の一覧, [])
+})
+
+test('1行目が学年だけの場合は，学期をnullで返す', () => {
+  for (const heading of ['1年', ' １ 年 ']) {
+    assert.deepEqual(
+      parseCourseList(
+        database,
+        `${heading}\n情報処理Ⅰ\nAcademic English for Science 2\n研究演習 クラス 2\n研究演習`,
+      ),
+      {
+        学年: 1,
+        学期: null,
+        見つかった科目の科目コードの一覧: [key(101), key(107, 2)],
+        見つからなかった科目名の一覧: ['Academic English for Science 2'],
+        クラスを選ぶ必要がある科目名の一覧: ['研究演習'],
+      },
+    )
+  }
 })
 
 test('DBにない科目名を入力順と表記を保って返す', () => {
-  const parsed = parseCourseList(database, '1年秋学期\n架空科目Ａ, 情報処理I 架空科目Ｂ')
+  const parsed = parseCourseList(database, '1年秋学期\n架空科目Ａ\n情報処理I\n架空　科目Ｂ クラス2')
   assert.deepEqual(parsed.見つかった科目の科目コードの一覧, [key(101)])
-  assert.deepEqual(parsed.見つからなかった科目名の一覧, ['架空科目Ａ', '架空科目Ｂ'])
+  assert.deepEqual(parsed.見つからなかった科目名の一覧, ['架空科目Ａ', '架空　科目Ｂ クラス2'])
 })
 
 test('先頭行が読めない場合は科目を確定しない', () => {
-  const invalidHeadings = ['', '0年春学期', '5年秋学期', '1年夏学期', '秋学期', '1年春学期の科目']
+  const invalidHeadings = [
+    '',
+    '0年春学期',
+    '5年秋学期',
+    '1年夏学期',
+    '秋学期',
+    '1年春学期の科目',
+    '年',
+    '5年',
+    '1年生',
+  ]
   for (const heading of invalidHeadings) {
     assert.deepEqual(parseCourseList(database, `${heading}\n情報処理Ⅰ`), {
       学年: null,
@@ -149,7 +183,7 @@ test('先頭行が読めない場合は科目を確定しない', () => {
 })
 
 test('有効な先頭行だけの入力や空のDBを扱う', () => {
-  assert.deepEqual(parseCourseList(database, '4年秋学期\n  ,、\n'), {
+  assert.deepEqual(parseCourseList(database, '4年秋学期\n  \n　\n'), {
     学年: 4,
     学期: '秋',
     見つかった科目の科目コードの一覧: [],
@@ -163,7 +197,7 @@ test('有効な先頭行だけの入力や空のDBを扱う', () => {
 
 test('実DBのインテリジェント情報工学科と同志社科目をまとめて照合できる', () => {
   const catalog = [...readDatabase('intelligent'), ...readDatabase('doshisha')]
-  const parsed = parseCourseList(catalog, '１年春学期\n情報工学概論 I,宗教学(1)')
+  const parsed = parseCourseList(catalog, '１年春学期\n情報工学概論 I\n宗教学(1)')
   assert.deepEqual(parsed.見つかった科目の科目コードの一覧, [key(11610003)])
   assert.deepEqual(parsed.見つからなかった科目名の一覧, [])
   assert.deepEqual(parsed.クラスを選ぶ必要がある科目名の一覧, ['宗教学(1)'])
@@ -172,7 +206,7 @@ test('実DBのインテリジェント情報工学科と同志社科目をまと
 test('実DBの情報システムデザイン学科で全角英数とローマ数字を照合できる', () => {
   const parsed = parseCourseList(
     readDatabase('systemDesign'),
-    '１年春学期\nプログラミングJava I，論理回路',
+    '１年春学期\nプログラミングJava I\n論理回路',
   )
   assert.deepEqual(parsed.見つかった科目の科目コードの一覧, [key(11615003), key(11615002)])
   assert.deepEqual(parsed.見つからなかった科目名の一覧, [])
@@ -181,7 +215,7 @@ test('実DBの情報システムデザイン学科で全角英数とローマ数
 test('実DBの情報工学専攻で英語名を丸ごと照合し，同名のクラスを自動選択しない', () => {
   const parsed = parseCourseList(
     readDatabase('infoEngineering'),
-    '１年秋学期\nAdvanced Nature-Inspired Computing 知識情報処理特論，大学院特別講義1',
+    '１年秋学期\nAdvanced Nature-Inspired Computing\n知識情報処理特論\n大学院特別講義1',
   )
   assert.deepEqual(parsed.見つかった科目の科目コードの一覧, [key(31610040), key(31610022)])
   assert.deepEqual(parsed.見つからなかった科目名の一覧, [])
@@ -196,7 +230,7 @@ test('実DBでクラスの未指定・明示指定・存在しない番号と未
     [' クラス99', [], ['大学院特別講義１']],
     [' クラス２．５', [], ['大学院特別講義１']],
   ]) {
-    const input = `1年秋学期\n大学院特別講義１${suffix}，架空科目`
+    const input = `1年秋学期\n大学院特別講義１${suffix}\n架空科目`
     assert.deepEqual(parseCourseList(catalog, input), {
       学年: 1,
       学期: '秋',
@@ -207,8 +241,8 @@ test('実DBでクラスの未指定・明示指定・存在しない番号と未
   }
 })
 
-test('空白を含む英語科目のクラス番号を読み，次の科目や区切りを消費しない', () => {
-  const input = '1年秋学期\nEnglish　Seminar クラス ２ Data Science,研究演習\n情報処理Ⅰ'
+test('空白を含む英語科目のクラス番号を読み，次の行の科目に影響しない', () => {
+  const input = '1年秋学期\nEnglish　Seminar クラス ２\nData Science\n研究演習 クラス\n情報処理Ⅰ'
   const parsed = parseCourseList(database, input)
   assert.deepEqual(parsed.見つかった科目の科目コードの一覧, [key(110, 2), key(109), key(101)])
   assert.deepEqual(parsed.クラスを選ぶ必要がある科目名の一覧, ['研究演習'])
@@ -717,7 +751,7 @@ test('推薦では概要の小数を整数で検索した科目番号の一致�
 test('番号の表記ゆれを含むクラス指定・英語名・複数科目の一括入力を処理する', () => {
   const catalog = [...readDatabase('infoEngineering'), course('Data Science II', 901)]
   const name = '大学院特別講義 Ⅰ'
-  const input = `1年春学期\n${name} ｸﾗｽ ２，ＤＡＴＡ science 2\n通信工学特論２`
+  const input = `1年春学期\n${name} ｸﾗｽ ２\nＤＡＴＡ science 2\n通信工学特論２`
   const parsed = parseCourseList(catalog, input)
   assert.deepEqual(parsed.見つかった科目の科目コードの一覧, [
     key(31600001, 2),
