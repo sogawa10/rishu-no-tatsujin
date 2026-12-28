@@ -9,7 +9,8 @@
 //   内容.表    ：[{ 表題, 列, 行, 行の書式?, ラベル? }]（answerChat の出力の「表」と同じ形．ないときは空の配列）
 //               行の書式：行ごとの { 深さ, 強調, ラベル }，ラベル：表題の横に付ける難易度ラベル
 //   内容.入力欄：{ 科目名, 学年, 学期 } または null
-//               registerPastCourses で見つからなかった科目の入力欄（ManualCourseForm）に渡す値
+//               registerPastCourses で見つからなかった科目の入力欄（ManualCourseForm）に渡す値．
+//               学期が null の場合は，入力欄で学期を選ぶ
 //   内容.時間割案：{ 追加する科目の一覧, 外す科目の一覧, 学年, 時期 } または null
 //               「この案を時間割に登録」ボタンで store の registerPlan にそのまま渡す
 import { computed, nextTick, ref, watch } from 'vue'
@@ -23,7 +24,7 @@ const enteringPastCourses = computed(() => store.meta?.修得済み科目の入�
 
 const placeholder = computed(() =>
   enteringPastCourses.value
-    ? '例）1年春学期\nCプログラミングⅠ　線形代数\n（すべて送り終えたら「以上」）'
+    ? '例）1年\nＣプログラミングⅠ\n線形代数学Ⅰ\n（すべて送り終えたら「以上」）'
     : '例）この時間割で大丈夫？',
 )
 
@@ -162,7 +163,7 @@ watch(
       <textarea
         v-model="text"
         class="px-input chat-panel-textarea"
-        :rows="enteringPastCourses ? 3 : 1"
+        :rows="enteringPastCourses ? 4 : 1"
         :placeholder="placeholder"
         :disabled="store.meta === null"
         aria-label="メッセージ"

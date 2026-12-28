@@ -31,6 +31,8 @@ const ALPHANUMERIC = /[A-Za-z0-9]/u
 // Unicodeのローマ数字，算用数字，または語尾・括弧の前後に独立したローマ数字を扱う．
 const COURSE_NUMBER =
   /[\u2160-\u217f]+|[0-9０-９]+|(?<=[\s(（\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}])[IVXＩＶＸ]+(?=\s*(?:[()（）]|$))/giu
+// 修得科目の一覧で，行の末尾に書いたクラスの指定（例：「科目名 クラス2」）
+const COURSE_LIST_CLASS = /^(.*?\S)\s+(?:クラス|ｸﾗｽ)(?:番号)?\s*[:：]?\s*(\S*)$/u
 const ROMAN_VALUES = [
   ['m', 1000],
   ['cm', 900],
@@ -106,55 +108,30 @@ function addCourseName(index, name, course) {
 function indexCourseNames(database) {
   const fullNames = new Map()
   const aliases = new Map()
-  let maxLength = 0
 
   for (const course of database) {
     for (const name of courseNameVariants(course.科目名)) {
       addCourseName(fullNames, name, course)
-      maxLength = Math.max(maxLength, name.length)
     }
     const alias = course.科目名.replace(/[(（][^()（）]*[)）]/gu, '')
     if (alias !== course.科目名) {
       for (const name of courseNameVariants(alias)) {
         if (name) addCourseName(aliases, name, course)
-        maxLength = Math.max(maxLength, name.length)
       }
     }
   }
 
-  return { fullNames, aliases, maxLength }
+  return { fullNames, aliases }
 }
 
-function findCourseName(words, start, { fullNames, aliases, maxLength }) {
-  let name = ''
-  let exactMatch
-  let aliasMatch
-
-  // 空白を区切りとする入力でも，DB上の複数語の科目名をまとめて照合する．
-  for (let end = start; end < words.length; end++) {
-    name += normalizeForComparison(words[end][0])
-    if (name.length > maxLength) break
-
-    const exact = fullNames.get(name)
-    const alias = aliases.get(name)
-    if (!exact && !alias) continue
-    // 空白で分かれた「1 ． 5」も，小数の途中で科目名と一致させない．
-    const suffix = normalizeForComparison(
-      `${words[end + 1]?.[0] ?? ''}${words[end + 2]?.[0] ?? ''}`,
-    )
-    if (continuesDecimalNumber(name, suffix)) continue
-    if (exact) exactMatch = { courses: exact, next: end + 1 }
-    if (alias) aliasMatch = { courses: alias, next: end + 1 }
-  }
-
-  return (aliasMatch?.next ?? 0) > (exactMatch?.next ?? 0) ? aliasMatch : exactMatch
+function findCoursesByName({ fullNames, aliases }, courseName) {
+  const name = normalizeForComparison(courseName)
+  return fullNames.get(name) ?? aliases.get(name) ?? []
 }
 
 // 過去の修得科目を聞き返すときも、一覧の解析と同じ表記ゆれ・別名を扱う。
 export function getCourseListCandidates(database, courseName) {
-  const name = normalizeForComparison(courseName)
-  const { fullNames, aliases } = indexCourseNames(database)
-  return fullNames.get(name) ?? aliases.get(name) ?? []
+  return findCoursesByName(indexCourseNames(database), courseName)
 }
 
 function parseClassNumber(value) {
@@ -162,25 +139,12 @@ function parseClassNumber(value) {
   return /^\d+$/u.test(value) && Number.isSafeInteger(number) && number > 0 ? number : null
 }
 
-function readCourseListClass(words, start) {
-  const token = words[start]?.[0].normalize('NFKC') ?? ''
-  const match = token.match(/^クラス(?:番号)?:?([\dA-Za-z+./−-].*|)$/u)
-  if (!match) return null
-
-  const following = words[start + 1]?.[0].normalize('NFKC') ?? ''
-  const separateNumber = !match[1] && /^[-+−]?\d/u.test(following)
-  return {
-    number: parseClassNumber(separateNumber ? following : match[1]),
-    next: start + (separateNumber ? 2 : 1),
-  }
-}
-
 export function parseCourseList(database, input) {
   const [header, ...lines] = input.split(/\r\n|\n|\r/u)
-  const heading = normalizeForComparison(header).match(/^([1-4])年(春|秋)学期$/u)
+  const heading = normalizeForComparison(header).match(/^([1-4])年(?:(春|秋)学期)?$/u)
   const result = {
     学年: heading ? Number(heading[1]) : null,
-    学期: heading ? heading[2] : null,
+    学期: heading?.[2] ?? null,
     見つかった科目の科目コードの一覧: [],
     見つからなかった科目名の一覧: [],
     クラスを選ぶ必要がある科目名の一覧: [],
@@ -188,34 +152,22 @@ export function parseCourseList(database, input) {
   if (!heading) return result
 
   const names = indexCourseNames(database)
-  for (const line of lines) {
-    // 改行やコンマで明示された区切りをまたいで科目名を結合しない．
-    for (const entry of line.split(/[,，、]/u)) {
-      const words = [...entry.matchAll(/\S+/gu)]
-      let start = 0
-      while (start < words.length) {
-        const match = findCourseName(words, start, names)
-        const nameEnd = match?.next ?? start + 1
-        const last = words[nameEnd - 1]
-        const inputName = entry.slice(words[start].index, last.index + last[0].length)
-        const selection = readCourseListClass(words, nameEnd)
-        const courses = match?.courses ?? []
-        const selected = selection
-          ? courses.filter(
-              (course) => selection.number !== null && course.クラス === selection.number,
-            )
-          : courses
+  for (const line of lines.map((text) => text.trim()).filter(Boolean)) {
+    const [, name, classNumber] = line.match(COURSE_LIST_CLASS) ?? [null, line, null]
+    const courses = findCoursesByName(names, name)
+    const number = classNumber === null ? null : parseClassNumber(classNumber.normalize('NFKC'))
+    const selected =
+      classNumber === null
+        ? courses
+        : courses.filter((course) => number !== null && course.クラス === number)
 
-        if (selected.length === 1) {
-          const [{ 科目コード, クラス }] = selected
-          result.見つかった科目の科目コードの一覧.push({ 科目コード, クラス })
-        } else if (match) {
-          result.クラスを選ぶ必要がある科目名の一覧.push(inputName)
-        } else {
-          result.見つからなかった科目名の一覧.push(inputName)
-        }
-        start = selection?.next ?? nameEnd
-      }
+    if (selected.length === 1) {
+      const [{ 科目コード, クラス }] = selected
+      result.見つかった科目の科目コードの一覧.push({ 科目コード, クラス })
+    } else if (courses.length) {
+      result.クラスを選ぶ必要がある科目名の一覧.push(name)
+    } else {
+      result.見つからなかった科目名の一覧.push(line)
     }
   }
 
