@@ -67,17 +67,28 @@ function getMustRegisterMatches(node, parentMatch = {}) {
   return (node.children ?? []).flatMap((child) => getMustRegisterMatches(child, match))
 }
 
-// 科目が属する一番下の区分について，最上位からの match をまとめたもの（例：{ 科目区分1: '選択', 科目区分2: 'A', ... }）．
+// 科目が属する区分を，最上位（合計）から順に並べたもの．
+// 要素は { 区分名, 区分, match }．区分は不足単位表と同じ形（例：'選択・A・Ⅰ'），
+// match は最上位からの match をまとめたもの（例：{ 科目区分1: '選択', 科目区分2: 'A', ... }）．
 // max_credits だけを持つ区分（専攻共通特殊講義）は不足単位表にない区分なので，その上の区分で止める
-function getCategoryMatch(node, course, parentMatch = {}) {
+function getCategoryPath(node, course, parentNames = null, parentMatch = {}) {
+  const names = parentNames === null ? [] : [...parentNames, node.id]
   const match = { ...parentMatch, ...node.match }
+  const category = { 区分名: node.id, 区分: names.join('・') || node.id, match }
   for (const child of node.children ?? []) {
     const capOnly = child.min_credits == null && child.max_credits != null
     if (!capOnly && matchesCategory(course, child.match)) {
-      return getCategoryMatch(child, course, match)
+      return [category, ...getCategoryPath(child, course, names, match)]
     }
   }
-  return match
+  return [category]
+}
+
+// 科目が属する区分のうち，不足単位表で不足単位数が残る一番下の区分の名前
+function getShortageCategoryName(config, shortageTable, course) {
+  const short = new Set(shortageTable.filter((row) => row.不足単位数 > 0).map((row) => row.区分))
+  return getCategoryPath(config.requirements, course).findLast(({ 区分 }) => short.has(区分))
+    ?.区分名
 }
 
 // 卒業・修了までの不足単位数
@@ -139,7 +150,7 @@ function withoutRemoved(records, manualCourses, removed, currentYear) {
 // 学期 term の空きコマに入る追加候補を選ぶ．
 // records と manualCourses は store の履修状況とデータベースにない科目（すべて）．
 // shortageTable は getShortage の不足単位表，freeSlots は getFreeSlots の空きコマの一覧．
-// 戻り値は，採用した順の { 科目コード, クラス } の一覧
+// 戻り値は，採用した順の { 科目コード, クラス, 理由 } の一覧
 export function getCandidateCourses(
   database,
   config,
@@ -186,7 +197,14 @@ export function getCandidateCourses(
     const fillsShortage =
       getTotalShortage(database, config, withCourse, manualCourses) < totalShortage
     const recommended = getCourseLabel(config, program, content) === 'おすすめ'
-    courses.push({ code, mustRegister, fillsShortage, recommended })
+    courses.push({ code, content, mustRegister, fillsShortage, recommended })
+  }
+
+  // 採用した科目に付ける理由
+  const getReason = ({ content, mustRegister, fillsShortage }) => {
+    if (mustRegister) return '登録必須'
+    if (!fillsShortage) return '空きコマに入る'
+    return `${getShortageCategoryName(config, shortageTable, content)}の不足を補う`
   }
 
   // 4. ①登録必須の区分の科目 ②不足単位が残る区分の科目 ③それ以外の科目 の順．
@@ -229,7 +247,7 @@ export function getCandidateCourses(
       if (after >= remaining) continue
       remaining = after
     }
-    picked.push(course.code)
+    picked.push({ ...course.code, 理由: getReason(course) })
   }
   return picked
 }
@@ -305,20 +323,24 @@ function findAlternatives(
     const original = getCourseContent(database, record)
     if (!original || getCourseLabel(config, program, original) !== '高難易度') continue
 
-    const match = getCategoryMatch(config.requirements, original)
+    const { match } = getCategoryPath(config.requirements, original).at(-1)
     const sameCategory = Object.keys(match).length ? findCourses(database, match) : []
-    const candidates = sameCategory.filter((code) => {
-      if (taken.has(code.科目コード)) return false
+    const candidates = []
+    for (const code of sameCategory) {
+      if (taken.has(code.科目コード)) continue
       const content = getCourseContent(database, code)
-      if (!terms.includes(content.開講期間)) return false
-      if (hasAssignedYear && content.配当年次 > currentYear) return false
-      if (getCourseLabel(config, program, content) !== 'おすすめ') return false
+      if (!terms.includes(content.開講期間)) continue
+      if (hasAssignedYear && content.配当年次 > currentYear) continue
+      if (getCourseLabel(config, program, content) !== 'おすすめ') continue
 
       // 空きコマか，元の科目のコマ（同じ学期のとき）に入るか
-      const usable = [...freeSlotKeys[content.開講期間]]
-      if (content.開講期間 === original.開講期間) usable.push(...getSlotKeys(original))
-      return getSlotKeys(content).every((key) => usable.includes(key))
-    })
+      const originalKeys = content.開講期間 === original.開講期間 ? getSlotKeys(original) : []
+      const usable = [...freeSlotKeys[content.開講期間], ...originalKeys]
+      const slotKeys = getSlotKeys(content)
+      if (!slotKeys.every((key) => usable.includes(key))) continue
+
+      candidates.push(code)
+    }
 
     alternatives.push({
       高難易度の科目: toCodeObject(record),
@@ -448,7 +470,7 @@ export function planTimetable(
   )
   return {
     不足単位表,
-    追加候補の科目コードの一覧: candidates,
+    追加候補の一覧: candidates,
     外す科目の一覧: removed,
     外せない科目名の一覧: keptNames,
   }
@@ -478,7 +500,7 @@ export function checkTimetable(
   const { 不足単位表 } = getShortage(database, config, records, manualCourses)
   return {
     不足単位表,
-    追加候補の科目コードの一覧: pickCandidates(...args),
+    追加候補の一覧: pickCandidates(...args),
     代替案: findAlternatives(...args),
   }
 }
