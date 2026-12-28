@@ -6,11 +6,10 @@ import {
   isSameCourse,
   getLabel,
 } from './courseData.js'
-// credits.js の getRegisteredCredits は { 登録単位数, 上限, 残り登録可能単位数, 登録不足 } を返すものとして使う.
 import { getRegisteredCredits } from './credits.js'
 
-const WEEKDAYS = ['月', '火', '水', '木', '金', '土']
-const PERIODS = [1, 2, 3, 4, 5, 6, 7]
+export const WEEKDAYS = ['月', '火', '水', '木', '金', '土']
+export const PERIODS = [1, 2, 3, 4, 5, 6, 7]
 const COURSE_ATTRIBUTES = [
   '科目名',
   '科目区分1',
@@ -52,7 +51,13 @@ function getCourseSlots(course) {
   return getSlotPairs(course).flatMap(([day, periods]) => getSlots(day, periods))
 }
 
-const slotKey = (slot) => `${slot['開講曜日']}-${slot['開講講時']}`
+// コマ({ 開講曜日, 開講講時 })を表す文字列(例: "月-3")
+export const slotKey = (slot) => `${slot['開講曜日']}-${slot['開講講時']}`
+
+// 科目の使うコマの文字列の一覧
+export function getSlotKeys(course) {
+  return getCourseSlots(course).map(slotKey)
+}
 
 /**
  * 時間割の科目の一覧を, 時間割に表示する形の要素にそろえる.
@@ -69,16 +74,9 @@ function getEntries(database, records, manualCourses) {
     if (content === null) {
       continue
     }
-    const base = {
-      ...toCodeObject(record),
-      科目名: content['科目名'],
-      科目区分1: content['科目区分1'],
-      科目区分2: content['科目区分2'],
-      科目区分3: content['科目区分3'],
-      科目区分4: content['科目区分4'],
-      単位: content['単位'],
-    }
-    const pairs = getSlotPairs(content)
+    const { 開講コマ, ...details } = content
+    const base = { ...toCodeObject(record), ...details }
+    const pairs = 開講コマ ?? []
     if (pairs.length === 0) {
       entries.push({ ...base, 開講曜日: null, 開講講時: null })
     }
@@ -107,6 +105,11 @@ function getEntries(database, records, manualCourses) {
 function getEntrySlots(entry) {
   const days = Array.isArray(entry['開講曜日']) ? entry['開講曜日'] : []
   return days.flatMap((day) => getSlots(day, entry['開講講時']))
+}
+
+// 時間割の科目で埋まっているコマの文字列の一覧(Set)
+function getOccupiedKeys(database, records, manualCourses) {
+  return new Set(getEntries(database, records, manualCourses).flatMap(getEntrySlots).map(slotKey))
 }
 
 /**
@@ -145,23 +148,10 @@ export function getTermCourses(database, records, manualCourses) {
  * 履修状況にデータベースに見つからない科目がある場合は, その科目だけ飛ばして残りで求める.
  */
 export function getFreeSlots(database, records, manualCourses) {
-  const entries = getEntries(database, records, manualCourses)
-  const occupied = new Set()
-  for (const entry of entries) {
-    for (const slot of getEntrySlots(entry)) {
-      occupied.add(slotKey(slot))
-    }
-  }
-  const freeSlots = []
-  for (const day of WEEKDAYS) {
-    for (const period of PERIODS) {
-      const slot = { 開講曜日: day, 開講講時: period }
-      if (!occupied.has(slotKey(slot))) {
-        freeSlots.push(slot)
-      }
-    }
-  }
-  return freeSlots
+  const occupied = getOccupiedKeys(database, records, manualCourses)
+  return WEEKDAYS.flatMap((day) => getSlots(day, PERIODS)).filter(
+    (slot) => !occupied.has(slotKey(slot)),
+  )
 }
 
 /**
@@ -219,7 +209,7 @@ export function getSlotCourses(
         getCourseContent(database, code, ['配当年次'])['配当年次'] <= currentYear,
     )
     .map((code) => {
-      const content = getCourseContent(database, code, [
+      const { 登録者数, 得点分布, ...details } = getCourseContent(database, code, [
         '科目名',
         '科目区分1',
         '科目区分2',
@@ -230,14 +220,9 @@ export function getSlotCourses(
         '得点分布',
       ])
       return {
-        ...toCodeObject(code),
-        科目名: content['科目名'],
-        科目区分1: content['科目区分1'],
-        科目区分2: content['科目区分2'],
-        科目区分3: content['科目区分3'],
-        科目区分4: content['科目区分4'],
-        単位: content['単位'],
-        ラベル: getLabel(config, program, content['登録者数'], content['得点分布']),
+        ...code,
+        ...details,
+        ラベル: getLabel(config, program, 登録者数, 得点分布),
       }
     })
 }
@@ -303,18 +288,12 @@ export function canAddCourse(
   if (content === null) {
     return null
   }
-  const newSlots = getCourseSlots(content)
-  if (newSlots.length > 0) {
+  const newSlotKeys = getSlotKeys(content)
+  if (newSlotKeys.length > 0) {
     const termRecords = records.filter((r) => r['学年'] === currentYear && r['学期'] === term)
     const termManual = manualCourses.filter((m) => m['学年'] === currentYear && m['学期'] === term)
-    const termEntries = getEntries(database, termRecords, termManual)
-    const occupied = new Set()
-    for (const entry of termEntries) {
-      for (const slot of getEntrySlots(entry)) {
-        occupied.add(slotKey(slot))
-      }
-    }
-    if (newSlots.some((slot) => occupied.has(slotKey(slot)))) {
+    const occupied = getOccupiedKeys(database, termRecords, termManual)
+    if (newSlotKeys.some((key) => occupied.has(key))) {
       return '同じコマに登録済み'
     }
   }

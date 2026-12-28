@@ -25,11 +25,6 @@
   text-shadow: 2px 2px 0 var(--purple-800);
 }
 
-.px-window--dark {
-  background: var(--purple-800);
-  color: var(--purple-100);
-}
-
 /* ---------- ボタン ---------- */
 .px-btn {
   --btn-bg: var(--color-primary);
@@ -100,7 +95,7 @@
   font-size: var(--fs-sm);
 }
 
-/* ---------- バッジ（科目区分・単位など） ---------- */
+/* ---------- バッジ（難易度ラベル） ---------- */
 .px-badge {
   display: inline-block;
   padding: 0 var(--sp-2);
@@ -114,12 +109,6 @@
     0 2px 0 0 var(--color-outline),
     -2px 0 0 0 var(--color-outline),
     2px 0 0 0 var(--color-outline);
-}
-.px-badge--required {
-  background: var(--course-required);
-}
-.px-badge--elective {
-  background: var(--course-elective);
 }
 
 /* 難易度ラベル：色と文字で区別する（色だけに頼らない） */
@@ -213,23 +202,6 @@
   transform: scaleX(-1);
 }
 
-/* ---------- 進捗ゲージ（HPバー風：不足単位など） ---------- */
-.px-gauge {
-  position: relative;
-  height: 16px;
-  margin: var(--px);
-  background: var(--purple-200);
-  box-shadow: var(--pixel-border);
-}
-.px-gauge__fill {
-  height: 100%;
-  background: repeating-linear-gradient(90deg, var(--mint) 0 8px, var(--mint-dark) 8px 10px);
-  transition: width 400ms steps(12);
-}
-.px-gauge--warn .px-gauge__fill {
-  background: repeating-linear-gradient(90deg, var(--yellow) 0 8px, var(--yellow-dark) 8px 10px);
-}
-
 /* ---------- ダイアログ ---------- */
 .px-overlay {
   position: fixed;
@@ -255,29 +227,6 @@
     transform: scale(1);
     opacity: 1;
   }
-}
-@keyframes px-bounce {
-  0%,
-  100% {
-    transform: translateY(0);
-  }
-  50% {
-    transform: translateY(calc(var(--px) * -2));
-  }
-}
-@keyframes px-blink {
-  50% {
-    opacity: 0;
-  }
-}
-.px-bounce {
-  animation: px-bounce 1s steps(2) infinite;
-}
-.px-cursor::after {
-  content: '▼';
-  margin-left: var(--sp-1);
-  font-size: var(--fs-xs);
-  animation: px-blink 1s steps(1) infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {

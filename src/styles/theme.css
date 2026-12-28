@@ -21,7 +21,6 @@
   --mint: #7fe0c2;
   --mint-dark: #3fae8e;
   --yellow: #ffe066;
-  --yellow-dark: #d9a92b;
   --red: #ff6b7f;
   --red-dark: #c73e55;
 
@@ -36,9 +35,7 @@
   --color-primary-dark: var(--purple-700);
 
   /* 科目区分の色分け（必修・選択のみ） */
-  --course-required: var(--yellow); /* 必修：ラベル */
   --course-required-bg: #fff6cc; /* 必修：時間割のマス */
-  --course-elective: var(--mint); /* 選択：ラベル */
   --course-elective-bg: #dff7ef; /* 選択：時間割のマス */
 
   /* 難易度ラベル（機能3：おすすめ／高難易度／データ不足）

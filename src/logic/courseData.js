@@ -91,6 +91,17 @@ export function isSameCourse(a, b) {
   return x['科目コード'] === y['科目コード'] && x['クラス'] === y['クラス']
 }
 
+// クラスがある科目は, 同じ科目名を区別できるようにクラスも付けた表示名にする
+export function getDisplayName(course) {
+  return course.クラス == null ? course.科目名 : `${course.科目名}（クラス${course.クラス}）`
+}
+
+// 科目区分の表示(例: 「選択 A・Ⅰ・1d」「必修」). 値のない区分は省く
+export function getCategoryText(course) {
+  const rest = [course.科目区分2, course.科目区分3, course.科目区分4].filter(Boolean).join('・')
+  return rest ? `${course.科目区分1} ${rest}` : course.科目区分1
+}
+
 /**
  * データベースの値 value が, 検索の値 expected に一致するか.
  * value が配列(担当者など)の場合は, expected を含めば一致とする.

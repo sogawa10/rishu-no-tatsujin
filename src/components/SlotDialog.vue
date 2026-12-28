@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref } from 'vue'
 import { useStore } from '../store'
+import { getCategoryText, getDisplayName } from '../logic/courseData.js'
 import { getSlotCourses } from '../logic/timetable.js'
 import ManualCourseForm from './ManualCourseForm.vue'
 
@@ -40,17 +41,6 @@ const LABEL_CLASSES = {
   データ不足: 'px-badge--nodata',
 }
 
-// 科目区分の表示は，時間割のマスと同じ形にする（例：「選択 A・Ⅰ・1d」）
-function categoryText(course) {
-  const rest = [course.科目区分2, course.科目区分3, course.科目区分4].filter(Boolean).join('・')
-  return rest ? `${course.科目区分1} ${rest}` : course.科目区分1
-}
-
-// クラスがある科目は，同じ科目名を区別できるようにクラスも表示する
-function displayName(course) {
-  return course.クラス == null ? course.科目名 : `${course.科目名}（クラス${course.クラス}）`
-}
-
 // 登録できなかったときに表示する文
 const error = ref(null)
 
@@ -62,7 +52,7 @@ function add(course) {
     クラス: course.クラス,
   })
   if (result === 'できる') emit('close')
-  else error.value = `${displayName(course)}は登録できません：${result}`
+  else error.value = `${getDisplayName(course)}は登録できません：${result}`
 }
 
 // データベースにない科目の入力欄を表示しているか
@@ -100,8 +90,8 @@ function openManual() {
             :data-type="course.科目区分1 === '必修' ? 'required' : 'elective'"
           >
             <div class="slot-course-info">
-              <div class="slot-course-category">{{ categoryText(course) }}</div>
-              <div>{{ displayName(course) }}</div>
+              <div class="slot-course-category">{{ getCategoryText(course) }}</div>
+              <div>{{ getDisplayName(course) }}</div>
               <div class="slot-course-meta">
                 <span>{{ course.単位 }}単位</span>
                 <span
@@ -116,7 +106,7 @@ function openManual() {
             <button
               type="button"
               class="px-btn px-btn--sm px-btn--mint slot-course-add"
-              :aria-label="`${displayName(course)}を登録`"
+              :aria-label="`${getDisplayName(course)}を登録`"
               @click="add(course)"
             >
               登録
