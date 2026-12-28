@@ -989,7 +989,7 @@ test('時間割作成を時間割確認より優先し，plannerの入力と出�
   const checksBefore = checkTimetableMock.mock.callCount()
   planTimetableMock.mock.mockImplementationOnce(() => ({
     不足単位表: [{ 区分: '合計', min_credits: 128, 修得単位数: 90, 不足単位数: 38 }],
-    追加候補の一覧: [{ ...key(101, 2), 理由: '1dの不足を補う' }],
+    追加候補の一覧: [{ ...key(101, 2), 理由: '選択・A・Ⅰ・1dの不足を補う' }],
   }))
   getLabelMock.mock.mockImplementationOnce(() => 'おすすめ')
   for (const 不足単位数 of [38, 36]) {
@@ -1028,7 +1028,9 @@ test('時間割作成を時間割確認より優先し，plannerの入力と出�
     ['追加候補'],
   )
   assert.deepEqual(result.表[0].列, ['科目名', '開講期間', '開講コマ', '理由'])
-  assert.deepEqual(result.表[0].行, [['実験演習（クラス2）', '春', '火2・3', '1dの不足を補う']])
+  assert.deepEqual(result.表[0].行, [
+    ['実験演習（クラス2）', '春', '火2・3', '選択・A・Ⅰ・1dの不足を補う'],
+  ])
   assert.deepEqual(result.表[0].行の書式, [{ ...noFormat, ラベル: 'おすすめ' }])
   assert.deepEqual(planTimetableMock.mock.calls.at(-1).arguments, [
     catalog,
@@ -1372,7 +1374,7 @@ test('時間割の確認の総評は，不足が残る一番下の区分を3つ�
       row('選択・B・Ⅲ', 4),
       row('合計', 40),
     ]),
-    `この時間割をすべて修得すると，卒業まであと40単位です（1d あと6単位，Ⅰ あと4単位，Ⅱ あと2単位）．${counts}`,
+    `この時間割をすべて修得すると，卒業まであと40単位です（選択・A・Ⅰ・1d あと6単位，選択・B・Ⅰ あと4単位，選択・B・Ⅱ あと2単位）．${counts}`,
   )
   assert.equal(
     summary([row('必修', 0), row('選択', 0), row('合計', 4)], '大学院'),

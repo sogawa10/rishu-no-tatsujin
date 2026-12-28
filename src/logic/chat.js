@@ -581,7 +581,7 @@ function checkSummary(program, { 不足単位表, 追加候補の一覧, 代替�
 
   const details = lowestShortages(不足単位表)
     .slice(0, 3)
-    .map(({ 区分, 不足単位数 }) => `${categoryName(区分)} あと${不足単位数}単位`)
+    .map(({ 区分, 不足単位数 }) => `${区分} あと${不足単位数}単位`)
   const breakdown = details.length ? `（${details.join('，')}）` : ''
   return `この時間割をすべて修得すると，${goal}まであと${total}単位です${breakdown}．${counts}`
 }

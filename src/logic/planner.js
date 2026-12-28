@@ -68,13 +68,13 @@ function getMustRegisterMatches(node, parentMatch = {}) {
 }
 
 // 科目が属する区分を，最上位（合計）から順に並べたもの．
-// 要素は { 区分名, 区分, match }．区分は不足単位表と同じ形（例：'選択・A・Ⅰ'），
+// 要素は { 区分, match }．区分は不足単位表と同じ形（例：'選択・A・Ⅰ'），
 // match は最上位からの match をまとめたもの（例：{ 科目区分1: '選択', 科目区分2: 'A', ... }）．
 // max_credits だけを持つ区分（専攻共通特殊講義）は不足単位表にない区分なので，その上の区分で止める
 function getCategoryPath(node, course, parentNames = null, parentMatch = {}) {
   const names = parentNames === null ? [] : [...parentNames, node.id]
   const match = { ...parentMatch, ...node.match }
-  const category = { 区分名: node.id, 区分: names.join('・') || node.id, match }
+  const category = { 区分: names.join('・') || node.id, match }
   for (const child of node.children ?? []) {
     const capOnly = child.min_credits == null && child.max_credits != null
     if (!capOnly && matchesCategory(course, child.match)) {
@@ -84,11 +84,10 @@ function getCategoryPath(node, course, parentNames = null, parentMatch = {}) {
   return [category]
 }
 
-// 科目が属する区分のうち，不足単位表で不足単位数が残る一番下の区分の名前
-function getShortageCategoryName(config, shortageTable, course) {
+// 科目が属する区分のうち，不足単位表で不足単位数が残る一番下の区分（例：'選択・A・Ⅰ'）
+function getShortageCategory(config, shortageTable, course) {
   const short = new Set(shortageTable.filter((row) => row.不足単位数 > 0).map((row) => row.区分))
-  return getCategoryPath(config.requirements, course).findLast(({ 区分 }) => short.has(区分))
-    ?.区分名
+  return getCategoryPath(config.requirements, course).findLast(({ 区分 }) => short.has(区分)).区分
 }
 
 // 卒業・修了までの不足単位数
@@ -204,7 +203,11 @@ export function getCandidateCourses(
   const getReason = ({ content, mustRegister, fillsShortage }) => {
     if (mustRegister) return '登録必須'
     if (!fillsShortage) return '空きコマに入る'
-    return `${getShortageCategoryName(config, shortageTable, content)}の不足を補う`
+    const category = getShortageCategory(config, shortageTable, content)
+    if (category === config.requirements.id) {
+      return `${program === '大学院' ? '修了' : '卒業'}に必要な単位を補う`
+    }
+    return `${category}の不足を補う`
   }
 
   // 4. ①登録必須の区分の科目 ②不足単位が残る区分の科目 ③それ以外の科目 の順．
@@ -323,7 +326,7 @@ function findAlternatives(
     const original = getCourseContent(database, record)
     if (!original || getCourseLabel(config, program, original) !== '高難易度') continue
 
-    const { 区分名, match } = getCategoryPath(config.requirements, original).at(-1)
+    const { 区分, match } = getCategoryPath(config.requirements, original).at(-1)
     const sameCategory = Object.keys(match).length ? findCourses(database, match) : []
     const candidates = []
     for (const code of sameCategory) {
@@ -340,7 +343,7 @@ function findAlternatives(
       if (!slotKeys.every((key) => usable.includes(key))) continue
 
       const slot = slotKeys.some((key) => originalKeys.includes(key)) ? '同じコマ' : '空きコマ'
-      candidates.push({ ...code, 理由: `同じ区分（${区分名}）で，${slot}に入る` })
+      candidates.push({ ...code, 理由: `同じ区分（${区分}）で，${slot}に入る` })
     }
 
     alternatives.push({ 高難易度の科目: toCodeObject(record), 代替候補の一覧: candidates })
