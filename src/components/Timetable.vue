@@ -1,13 +1,11 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { useStore } from '../store'
-import { getTermCourses } from '../logic/timetable.js'
+import { getCategoryText } from '../logic/courseData.js'
+import { getTermCourses, PERIODS, WEEKDAYS } from '../logic/timetable.js'
 import { getRegisteredCredits } from '../logic/credits.js'
 import SlotDialog from './SlotDialog.vue'
 import NextTermDialog from './NextTermDialog.vue'
-
-const DAYS = ['月', '火', '水', '木', '金', '土']
-const PERIODS = [1, 2, 3, 4, 5, 6, 7]
 
 const store = useStore()
 
@@ -86,27 +84,22 @@ const emptyCells = computed(() => {
   for (const c of courseCells.value) {
     for (let i = 0; i < c.span; i++) used.add(`${c.day}-${c.start + i}`)
   }
-  return DAYS.flatMap((day) =>
+  return WEEKDAYS.flatMap((day) =>
     PERIODS.filter((p) => !used.has(`${day}-${p}`)).map((p) => ({ day, period: p })),
   )
 })
 
 function gridPlace(day, start, span = 1) {
-  return { gridColumn: DAYS.indexOf(day) + 2, gridRow: `${start + 1} / span ${span}` }
+  return { gridColumn: WEEKDAYS.indexOf(day) + 2, gridRow: `${start + 1} / span ${span}` }
 }
 
 // 必修・選択の色分けは科目区分1で決める
 function typeOf(course) {
   return course.科目区分1 === '必修' ? 'required' : 'elective'
 }
-// 科目区分の表示（例：「選択 A・Ⅰ・1d」「必修」）．値のない区分は省く
-function categoryText(course) {
-  const rest = [course.科目区分2, course.科目区分3, course.科目区分4].filter(Boolean).join('・')
-  return rest ? `${course.科目区分1} ${rest}` : course.科目区分1
-}
 // マスに入りきらない科目名もあるので，マウスを乗せると全体が見えるようにする
 function detailText(course) {
-  return `${course.科目名}（${categoryText(course)}，${course.単位}単位）`
+  return `${course.科目名}（${getCategoryText(course)}，${course.単位}単位）`
 }
 function courseKey(course) {
   return `${course.科目コード ?? '-'}-${course.クラス ?? '-'}-${course.科目名}`
@@ -175,7 +168,7 @@ function openSlot(day, period) {
       <div class="timetable-grid">
         <div class="timetable-head" style="grid-column: 1; grid-row: 1"></div>
         <div
-          v-for="(day, i) in DAYS"
+          v-for="(day, i) in WEEKDAYS"
           :key="day"
           class="timetable-head"
           :style="{ gridColumn: i + 2, gridRow: 1 }"
@@ -211,7 +204,7 @@ function openSlot(day, period) {
           :style="gridPlace(cell.day, cell.start, cell.span)"
           :title="detailText(cell.course)"
         >
-          <span class="timetable-course-category">{{ categoryText(cell.course) }}</span>
+          <span class="timetable-course-category">{{ getCategoryText(cell.course) }}</span>
           <div class="timetable-course-body">
             <span class="timetable-course-name">{{ cell.course.科目名 }}</span>
           </div>
@@ -242,7 +235,7 @@ function openSlot(day, period) {
           :title="detailText(course)"
           @click.stop
         >
-          <span class="timetable-course-category">{{ categoryText(course) }}</span>
+          <span class="timetable-course-category">{{ getCategoryText(course) }}</span>
           <span>{{ course.科目名 }}</span>
           <span class="timetable-course-meta">
             <span>{{ course.単位 }}単位</span>

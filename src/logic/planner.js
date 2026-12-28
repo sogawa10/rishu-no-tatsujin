@@ -6,10 +6,8 @@ import {
   isSameCourse,
   toCodeObject,
 } from './courseData.js'
-import { getRegisteredCredits, getShortage } from './credits.js'
-import { canAddCourse, getFreeSlots } from './timetable.js'
-
-const WEEKDAYS = ['月', '火', '水', '木', '金', '土']
+import { getRegisteredCredits, getShortage, matchesCategory } from './credits.js'
+import { canAddCourse, getFreeSlots, getSlotKeys, slotKey } from './timetable.js'
 
 // 現在の時期から，時間割を組む・確認する学期を決める（4月なら春・秋，9月なら秋のみ）．
 // 空ける学期 freeTerm がある場合は，その学期だけにする
@@ -22,6 +20,12 @@ function getTargetTerms(currentTerm, freeTerm = null) {
 function getTermTimetable(records, manualCourses, year, term) {
   const inTerm = (row) => row.学年 === year && row.学期 === term
   return { records: records.filter(inTerm), manualCourses: manualCourses.filter(inTerm) }
+}
+
+// 指定した学年・学期の空きコマ（例："月-3"）の一覧
+function getFreeSlotKeys(database, records, manualCourses, year, term) {
+  const timetable = getTermTimetable(records, manualCourses, year, term)
+  return getFreeSlots(database, timetable.records, timetable.manualCourses).map(slotKey)
 }
 
 // 時間割に入れる科目を，履修状況の1件の形にする
@@ -39,20 +43,6 @@ function getTakenCodes(records, manualCourses) {
 
 function getCourseLabel(config, program, content) {
   return getLabel(config, program, content.登録者数, content.得点分布)
-}
-
-// 科目が使うコマ（例："月-3"）の一覧．集中・インターネットの組はコマを使わない
-function getSlotKeys(content) {
-  return (content.開講コマ ?? []).flatMap(([day, periods]) =>
-    WEEKDAYS.includes(day) && Array.isArray(periods)
-      ? periods.map((period) => `${day}-${period}`)
-      : [],
-  )
-}
-
-// 科目が区分の match をすべて満たすか
-function matchesCategory(course, match) {
-  return Object.entries(match ?? {}).every(([key, value]) => course[key] === value)
 }
 
 // 科目が登録必須（must_register）の区分に属するか
@@ -180,7 +170,7 @@ export function getCandidateCourses(
   // （週2回以上の科目は，開講コマのすべてが空きコマの一覧にあるものだけにする）
   // 3. ラベルを求め，4. の並べ方に使う情報をまとめる
   const taken = getTakenCodes(records, manualCourses)
-  const freeSlotKeys = freeSlots.map((slot) => `${slot.開講曜日}-${slot.開講講時}`)
+  const freeSlotKeys = freeSlots.map(slotKey)
   const totalShortage = shortageTable[shortageTable.length - 1].不足単位数
   const courses = []
   for (const code of codes) {
@@ -315,9 +305,7 @@ function findAlternatives(
 
   const freeSlotKeys = {}
   for (const term of terms) {
-    const timetable = getTermTimetable(records, manualCourses, currentYear, term)
-    const freeSlots = getFreeSlots(database, timetable.records, timetable.manualCourses)
-    freeSlotKeys[term] = freeSlots.map((slot) => `${slot.開講曜日}-${slot.開講講時}`)
+    freeSlotKeys[term] = getFreeSlotKeys(database, records, manualCourses, currentYear, term)
   }
 
   const timetableRecords = records.filter(
@@ -416,10 +404,7 @@ export function getRequiredCourses(
       }
 
       // 5. 開講コマがすべて空きコマに入る科目
-      const timetable = getTermTimetable(working, manualCourses, currentYear, term)
-      const freeSlotKeys = getFreeSlots(database, timetable.records, timetable.manualCourses).map(
-        (slot) => `${slot.開講曜日}-${slot.開講講時}`,
-      )
+      const freeSlotKeys = getFreeSlotKeys(database, working, manualCourses, currentYear, term)
       if (!slotKeys.every((key) => freeSlotKeys.includes(key))) continue
       if (!withinCap(code, term)) continue
       add(code, term)

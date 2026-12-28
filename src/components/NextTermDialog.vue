@@ -9,6 +9,7 @@
 //   修得状況                ：'修得' または '落単'
 import { computed, ref } from 'vue'
 import { useStore } from '../store'
+import { getCategoryText, getDisplayName } from '../logic/courseData.js'
 import { getTermCourses } from '../logic/timetable.js'
 
 // close：閉じる（キャンセルしたときと，次の学期に進んだとき）
@@ -48,16 +49,6 @@ function courseKey(course) {
   return course.科目コード == null
     ? `manual-${course.科目名}`
     : `${course.科目コード}-${course.クラス ?? '-'}`
-}
-
-// クラスがある科目は，同じ科目名を区別できるようにクラスも表示する
-function displayName(course) {
-  return course.クラス == null ? course.科目名 : `${course.科目名}（クラス${course.クラス}）`
-}
-// 科目区分の表示は，時間割のマスと同じ形にする（例：「選択 A・Ⅰ・1d」）
-function categoryText(course) {
-  const rest = [course.科目区分2, course.科目区分3, course.科目区分4].filter(Boolean).join('・')
-  return rest ? `${course.科目区分1} ${rest}` : course.科目区分1
 }
 
 // ---- 入力内容 ----
@@ -123,11 +114,13 @@ function submit() {
               :data-type="course.科目区分1 === '必修' ? 'required' : 'elective'"
             >
               <div class="next-term-info">
-                <div class="next-term-meta">{{ categoryText(course) }}・{{ course.単位 }}単位</div>
-                <div>{{ displayName(course) }}</div>
+                <div class="next-term-meta">
+                  {{ getCategoryText(course) }}・{{ course.単位 }}単位
+                </div>
+                <div>{{ getDisplayName(course) }}</div>
               </div>
               <fieldset class="next-term-choices">
-                <legend class="next-term-hidden">{{ displayName(course) }}の修得状況</legend>
+                <legend class="next-term-hidden">{{ getDisplayName(course) }}の修得状況</legend>
                 <label v-for="status in ['修得', '落単']" :key="status" class="next-term-choice">
                   <input
                     v-model="results[courseKey(course)]"

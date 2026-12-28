@@ -3,13 +3,8 @@ import { getCourseContent } from './courseData.js'
 // 不足単位数の計算に用いる修得状況（落単は数えない）
 const COUNTED_STATUSES = ['修得', '履修中']
 
-// getCourseContent に渡す，科目コードとクラスの組
-function toCourseKey(record) {
-  return { 科目コード: record.科目コード, クラス: record.クラス ?? null }
-}
-
 // 科目が区分の match をすべて満たすか（match がない最上位区分は，すべての科目が属する）
-function matchesCategory(course, match) {
+export function matchesCategory(course, match) {
   return Object.entries(match ?? {}).every(([key, value]) => course[key] === value)
 }
 
@@ -17,7 +12,7 @@ function matchesCategory(course, match) {
 function sumTermCredits(database, records, manualCourses, term) {
   let total = 0
   for (const record of records) {
-    const content = getCourseContent(database, toCourseKey(record))
+    const content = getCourseContent(database, record)
     if (content && content.開講期間 === term) total += content.単位
   }
   for (const course of manualCourses) {
@@ -96,7 +91,7 @@ export function getShortage(database, config, records, manualCourses) {
   const courses = []
   for (const record of records) {
     if (!COUNTED_STATUSES.includes(record.修得状況)) continue
-    const content = getCourseContent(database, toCourseKey(record))
+    const content = getCourseContent(database, record)
     if (content) courses.push(content)
   }
   for (const course of manualCourses) {

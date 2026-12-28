@@ -7,7 +7,7 @@ import {
 } from '../logic/chat.js'
 import { getCourseContent, isSameCourse, loadData, toCodeObject } from '../logic/courseData.js'
 import { getRequiredCourses } from '../logic/planner.js'
-import { canAddCourse } from '../logic/timetable.js'
+import { canAddCourse, PERIODS, WEEKDAYS } from '../logic/timetable.js'
 
 const storageKey = 'rishu-no-tatsujin'
 const subscribedStores = new WeakSet()
@@ -16,8 +16,7 @@ const finalYears = new Map([
   ['情報システムデザイン学科', 4],
   ['情報工学専攻', 2],
 ])
-const weekdays = ['月', '火', '水', '木', '金', '土']
-const courseDays = [...weekdays, '集中', 'インターネット']
+const courseDays = [...WEEKDAYS, '集中', 'インターネット']
 const planRegistrationRequest =
   /^(?:(?:この|その)?(?:時間割)?案(?:で|を)|これで)?(?:時間割に)?登録(?:して(?:ください|くれる)?|を?お願いします|する)?[。．.!！?？]*$/u
 
@@ -172,11 +171,11 @@ function isValidSchedule(days, periods) {
   if (!Array.isArray(days) || !days.length || !days.every((day) => courseDays.includes(day))) {
     return false
   }
-  if (!days.some((day) => weekdays.includes(day))) return periods === null
+  if (!days.some((day) => WEEKDAYS.includes(day))) return periods === null
   return (
     Array.isArray(periods) &&
     periods.length > 0 &&
-    periods.every((period) => Number.isInteger(period) && period >= 1 && period <= 7)
+    periods.every((period) => PERIODS.includes(period))
   )
 }
 
