@@ -1295,9 +1295,7 @@ test('時間割確認を推薦より優先し，見込みと代替案を整形�
     代替案: [
       {
         高難易度の科目: key(101),
-        代替候補の科目コードの一覧: [
-          { ...key(102, 2), 理由: '同じ区分（必修）で，空きコマに入る' },
-        ],
+        代替候補の一覧: [{ ...key(102, 2), 理由: '同じ区分（必修）で，空きコマに入る' }],
       },
     ],
   }))
@@ -1311,7 +1309,11 @@ test('時間割確認を推薦より優先し，見込みと代替案を整形�
     records,
     manual,
   )
-  assert.match(result.文, /見込み/)
+  assert.equal(
+    result.文,
+    'この時間割をすべて修得すると，修了まであと4単位です（必修 あと2単位）．' +
+      '空きコマに入る追加候補が1件，高難易度の科目が1件あります．',
+  )
   assert.deepEqual(
     result.表.map(({ 表題 }) => 表題),
     ['不足単位表', '追加候補', '代替案'],
@@ -1322,7 +1324,10 @@ test('時間割確認を推薦より優先し，見込みと代替案を整形�
     [true, false, true],
   )
   assert.deepEqual(result.表[1].行, [['応用演習（クラス2）', '秋', '集中', '必修の不足を補う']])
-  assert.deepEqual(result.表[2].行, [['基礎演習', '応用演習（クラス2）']])
+  assert.deepEqual(result.表[2].列, ['元の科目', '代替候補', '理由'])
+  assert.deepEqual(result.表[2].行, [
+    ['基礎演習', '応用演習（クラス2）', '同じ区分（必修）で，空きコマに入る'],
+  ])
   assert.deepEqual(result.時間割案, {
     追加する科目の一覧: [{ ...key(102, 2), 学期: '秋' }],
     外す科目の一覧: [],
@@ -1338,6 +1343,49 @@ test('時間割確認を推薦より優先し，見込みと代替案を整形�
     '9月',
   ])
   assert.equal(getEarnedCoursesMock.mock.callCount(), recsBefore)
+})
+
+test('時間割の確認の総評は，不足が残る一番下の区分を3つまで示す', () => {
+  const row = (区分, 不足単位数) => ({ 区分, min_credits: null, 修得単位数: 0, 不足単位数 })
+  const summary = (rows, program = '学部') => {
+    checkTimetableMock.mock.mockImplementationOnce(() => ({
+      不足単位表: rows,
+      追加候補の一覧: [],
+      代替案: [],
+    }))
+    return ask([], 'この時間割で大丈夫？', program).文.split('\n')[0]
+  }
+  const counts = '空きコマに入る追加候補が0件，高難易度の科目が0件あります．'
+
+  assert.equal(
+    summary([
+      row('必修', 0),
+      row('選択', 40),
+      row('選択・A', 30),
+      row('選択・A・Ⅰ', 20),
+      row('選択・A・Ⅰ・1a', 0),
+      row('選択・A・Ⅰ・1d', 6),
+      row('選択・A・Ⅱ', 0),
+      row('選択・B', 10),
+      row('選択・B・Ⅰ', 4),
+      row('選択・B・Ⅱ', 2),
+      row('選択・B・Ⅲ', 4),
+      row('合計', 40),
+    ]),
+    `この時間割をすべて修得すると，卒業まであと40単位です（1d あと6単位，Ⅰ あと4単位，Ⅱ あと2単位）．${counts}`,
+  )
+  assert.equal(
+    summary([row('必修', 0), row('選択', 0), row('合計', 4)], '大学院'),
+    `この時間割をすべて修得すると，修了まであと4単位です．${counts}`,
+  )
+  assert.equal(
+    summary([row('合計', 0)]),
+    `この時間割をすべて修得すれば，卒業要件を満たします．${counts}`,
+  )
+  assert.equal(
+    summary([row('合計', 0)], '大学院'),
+    `この時間割をすべて修得すれば，修了要件を満たします．${counts}`,
+  )
 })
 
 test('実際の不足単位計算が返す区分名と順序を時間割の回答に保つ', () => {
@@ -1639,7 +1687,7 @@ test('時間割の確認で代替候補が0件なら文で伝え，空の代替�
   const shortageBefore = getShortageMock.mock.callCount()
   for (const [question, alternatives] of [
     ['この時間割で大丈夫？', []],
-    ['時間割を確認して', [{ 高難易度の科目: key(101), 代替候補の科目コードの一覧: [] }]],
+    ['時間割を確認して', [{ 高難易度の科目: key(101), 代替候補の一覧: [] }]],
   ]) {
     checkTimetableMock.mock.mockImplementationOnce(() => ({
       不足単位表: [noShortage],

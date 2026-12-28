@@ -564,6 +564,28 @@ function planSummary({ database, config, program, records, manualCourses }, addi
   )
 }
 
+// 不足単位数が残る一番下の区分（合計は除く）
+function lowestShortages(rows) {
+  const short = rows.slice(0, -1).filter(({ 不足単位数 }) => 不足単位数 > 0)
+  return short.filter(({ 区分 }) => !short.some((row) => row.区分.startsWith(`${区分}・`)))
+}
+
+// 時間割の確認の総評
+function checkSummary(program, { 不足単位表, 追加候補の一覧, 代替案 }) {
+  const goal = program === '大学院' ? '修了' : '卒業'
+  const total = 不足単位表.at(-1).不足単位数
+  const counts =
+    `空きコマに入る追加候補が${追加候補の一覧.length}件，` +
+    `高難易度の科目が${代替案.length}件あります．`
+  if (total === 0) return `この時間割をすべて修得すれば，${goal}要件を満たします．${counts}`
+
+  const details = lowestShortages(不足単位表)
+    .slice(0, 3)
+    .map(({ 区分, 不足単位数 }) => `${categoryName(区分)} あと${不足単位数}単位`)
+  const breakdown = details.length ? `（${details.join('，')}）` : ''
+  return `この時間割をすべて修得すると，${goal}まであと${total}単位です${breakdown}．${counts}`
+}
+
 function formatTimetableAnswer(context, result, checking, freeDay) {
   if (freeDay && !Array.isArray(result.外す科目の一覧)) {
     return chatReply('曜日を指定した時間割案を作成できませんでした．')
@@ -590,9 +612,7 @@ function formatTimetableAnswer(context, result, checking, freeDay) {
   })
   const plan = { 追加する科目の一覧: additions, 外す科目の一覧 }
   const tables = checking ? [shortageTable(不足単位表)] : []
-  const lines = [
-    checking ? '現在の時間割の科目をすべて修得した場合の見込みです．' : '今年度の時間割案です．',
-  ]
+  const lines = [checking ? checkSummary(program, result) : '今年度の時間割案です．']
   if (freeDay) {
     lines[0] = `${freeDay}曜日を空けるための時間割案です．`
     const keptNames = result.外せない科目名の一覧
@@ -624,18 +644,19 @@ function formatTimetableAnswer(context, result, checking, freeDay) {
     return chatReply(lines.join('\n'), tables, plan)
   }
 
-  const alternativeRows = 代替案.flatMap(({ 高難易度の科目, 代替候補の科目コードの一覧 }) => {
-    if (!代替候補の科目コードの一覧.length) return []
+  const alternativeRows = 代替案.flatMap(({ 高難易度の科目, 代替候補の一覧 }) => {
+    if (!代替候補の一覧.length) return []
     const original = nameFromCourseKey(database, 高難易度の科目)
-    return 代替候補の科目コードの一覧.map((candidate) => [
+    return 代替候補の一覧.map((candidate) => [
       original,
       nameFromCourseKey(database, candidate),
+      displayValue(candidate.理由),
     ])
   })
   if (alternativeRows.length) {
     tables.push({
       表題: '代替案',
-      列: ['元の科目', '代替候補'],
+      列: ['元の科目', '代替候補', '理由'],
       行: alternativeRows,
     })
   } else {

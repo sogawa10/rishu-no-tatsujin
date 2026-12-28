@@ -293,7 +293,7 @@ function pickCandidates(
 }
 
 // 時間割の高難易度の科目ごとに，同じ区分のおすすめの科目で，
-// 空きコマか元の科目と同じコマに入るものを代替候補とする
+// 空きコマか元の科目と同じコマに入るものを，理由を付けて代替候補とする
 function findAlternatives(
   database,
   config,
@@ -323,7 +323,7 @@ function findAlternatives(
     const original = getCourseContent(database, record)
     if (!original || getCourseLabel(config, program, original) !== '高難易度') continue
 
-    const { match } = getCategoryPath(config.requirements, original).at(-1)
+    const { 区分名, match } = getCategoryPath(config.requirements, original).at(-1)
     const sameCategory = Object.keys(match).length ? findCourses(database, match) : []
     const candidates = []
     for (const code of sameCategory) {
@@ -339,13 +339,11 @@ function findAlternatives(
       const slotKeys = getSlotKeys(content)
       if (!slotKeys.every((key) => usable.includes(key))) continue
 
-      candidates.push(code)
+      const slot = slotKeys.some((key) => originalKeys.includes(key)) ? '同じコマ' : '空きコマ'
+      candidates.push({ ...code, 理由: `同じ区分（${区分名}）で，${slot}に入る` })
     }
 
-    alternatives.push({
-      高難易度の科目: toCodeObject(record),
-      代替候補の科目コードの一覧: candidates,
-    })
+    alternatives.push({ 高難易度の科目: toCodeObject(record), 代替候補の一覧: candidates })
   }
   return alternatives
 }
