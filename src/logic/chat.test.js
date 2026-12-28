@@ -1455,6 +1455,48 @@ test('単独の「確認して」と時間割を指定した確認はcheckTimeta
   assert.equal(checkTimetableMock.mock.callCount(), before + 3)
 })
 
+test('時間割の確認・作成と不足単位の質問を，言い換えでも判定する', () => {
+  const counts = () =>
+    [checkTimetableMock, planTimetableMock, getShortageMock].map((fn) => fn.mock.callCount())
+  for (const [expected, questions] of [
+    [
+      [1, 0, 0],
+      [
+        'この時間割で問題ない？',
+        'この時間割で問題ないですか？',
+        'この時間割でいける？',
+        'この時間割でいい？',
+        'これでいい？',
+        'これでいいですか？',
+        'これで問題ない？',
+        'この時間割で足りてる？',
+      ],
+    ],
+    [
+      [0, 1, 0],
+      ['時間割を考えて', '今年の時間割を考えてください', '時間割を考えていただけますか？'],
+    ],
+    [
+      [0, 0, 1],
+      ['単位足りてる？', 'この時間割で単位足りてる？'],
+    ],
+    [
+      [0, 0, 0],
+      ['時間割を考えています', 'これでいい授業はある？', '問題ないです', 'いい天気ですね'],
+    ],
+  ]) {
+    for (const question of questions) {
+      const before = counts()
+      ask([], question)
+      assert.deepEqual(
+        counts().map((count, index) => count - before[index]),
+        expected,
+        question,
+      )
+    }
+  }
+})
+
 test('時間割作成，不足単位，時間割確認の判定を仕様書の順に行う', () => {
   const shortageBefore = getShortageMock.mock.callCount()
   const checkBefore = checkTimetableMock.mock.callCount()

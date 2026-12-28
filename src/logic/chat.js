@@ -10,9 +10,12 @@ const FREE_DAY_REQUEST =
 const FREE_DAY_NEGATION =
   /^(?:(?:[ほ欲]しく|もらいたく|く)は?|(?:わけ|訳)では|(?:必要|つもり)[はが])(?:ない|ありません)|^な(?:[。.!?、,]|$)/u
 const ANOTHER_FREE_DAY = /[,、。]([月火水木金土日])(?:曜日?)?も(?:お願い(?:します)?)?[。.!?]*$/u
-const PLAN_QUESTION = /時間割(?:の?案)?を?(?:組んで|作って|組みたい|作りたい|提案して)/u
+const PLAN_QUESTION =
+  /時間割(?:の?案)?を?(?:組んで|作って|組みたい|作りたい|提案して|考えて(?!い?(?:る|ます|た(?!だ))|みた|みました))/u
 const CHECK_QUESTION =
-  /^確認して[。.!?]*$|時間割(?:の?案)?を?(?:確認|見直)|(?:時間割(?:の?案)?|履修状況)(?:では|には|は|が|も|で|に|の)?(?:不足|足り|大丈夫)/u
+  /^確認して[。.!?]*$|時間割(?:の?案)?を?(?:確認|見直)|(?:時間割(?:の?案)?|これ)で(?:いい|良い|よい|大丈夫|問題ない|いける)(?:です|でしょう|の|か|かな|よ|ね)*[。.!?]*$/u
+const CHECK_CONTEXT_QUESTION =
+  /(?:時間割(?:の?案)?|履修状況)(?:では|には|は|が|も|で|に|の)?(?:不足|足り|大丈夫|問題(?:は|が)?(?:な[いさ]|ありません)|いけ(?:る|ます|そう))/u
 const SHORTAGE_QUESTION =
   /^足りる[。.!?]*$|あと何単位|何単位(?:必要|不足|足り)|不足(?:している)?単位|(?:卒業|修了)(?:は|が)?できる/u
 const SHORTAGE_CONTEXT_QUESTION =
@@ -645,7 +648,7 @@ export function answerChat(
     ])
   }
 
-  if (planning || CHECK_QUESTION.test(compact)) {
+  if (planning || CHECK_QUESTION.test(compact) || CHECK_CONTEXT_QUESTION.test(compact)) {
     const args = [
       database,
       config,
