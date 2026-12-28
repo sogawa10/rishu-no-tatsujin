@@ -521,16 +521,28 @@ function nameFromCourseKey(database, courseKey) {
   return courseDisplayName(course?.科目名 ?? String(courseKey.科目コード), courseKey.クラス)
 }
 
+// 「選択・A・Ⅰ」のような区分の，一番下の区分名
+function categoryName(category) {
+  return category.split('・').at(-1)
+}
+
+function rowFormat({ 深さ = 0, 強調 = false, ラベル = null }) {
+  return { 深さ, 強調, ラベル }
+}
+
 function shortageTable(rows) {
   return {
     表題: '不足単位表',
     列: ['区分', '必要単位', '修得単位（見込み）', '不足単位'],
     行: rows.map(({ 区分, min_credits, 修得単位数, 不足単位数 }) => [
-      区分,
+      categoryName(区分),
       displayValue(min_credits),
       修得単位数,
       不足単位数,
     ]),
+    行の書式: rows.map(({ 区分, 不足単位数 }) =>
+      rowFormat({ 深さ: 区分.split('・').length - 1, 強調: 不足単位数 > 0 }),
+    ),
   }
 }
 

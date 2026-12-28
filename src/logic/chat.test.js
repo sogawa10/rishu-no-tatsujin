@@ -1285,6 +1285,10 @@ test('時間割確認を推薦より優先し，見込みと代替案を整形�
     ['不足単位表', '追加候補', '代替案'],
   )
   assert.deepEqual(result.表[0].行[1], ['選択', '－', 20, 0])
+  assert.deepEqual(
+    result.表[0].行の書式.map(({ 強調 }) => 強調),
+    [true, false, true],
+  )
   assert.deepEqual(result.表[1].行, [['応用演習（クラス2）', '秋', '集中']])
   assert.deepEqual(result.表[2].行, [['基礎演習', '応用演習（クラス2）']])
   assert.deepEqual(result.時間割案, {
@@ -1316,14 +1320,24 @@ test('実際の不足単位計算が返す区分名と順序を時間割の回�
     表.map(({ 表題 }) => 表題),
     ['不足単位表'],
   )
-  const categories = 表[0].行.map(([category]) => category)
+  const [table] = 表
   assert.deepEqual(
-    categories,
-    不足単位表.map(({ 区分 }) => 区分),
+    table.行.map(([category]) => category),
+    不足単位表.map(({ 区分 }) => 区分.split('・').at(-1)),
   )
-  assert.ok(categories.includes('選択・A・Ⅰ'))
-  assert.ok(categories.includes('選択・B・Ⅰ'))
-  assert.equal(categories.at(-1), '合計')
+  assert.deepEqual(
+    table.行.slice(0, 5).map(([category], index) => [table.行の書式[index].深さ, category]),
+    [
+      [0, '必修'],
+      [0, '選択'],
+      [1, 'A'],
+      [2, 'Ⅰ'],
+      [3, '1a'],
+    ],
+  )
+  assert.equal(table.行の書式.length, table.行.length)
+  assert.deepEqual(table.行.at(-1)[0], '合計')
+  assert.deepEqual(table.行の書式.at(-1), { 深さ: 0, 強調: true, ラベル: null })
 })
 
 test('科目名がない質問・DBに存在しない科目名を聞き返す', () => {
