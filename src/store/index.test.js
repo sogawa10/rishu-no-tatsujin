@@ -307,6 +307,152 @@ test('「以上」の後は質問への回答を文と表で保存する', () =>
   assert.equal(answer.内容.時間割案, null)
 })
 
+// チャット欄を描画した HTML（コメント，開発用の属性，タグの前後の空白を除く）
+async function renderChat(pinia) {
+  const { default: ChatPanel } = await vite.ssrLoadModule('/src/components/ChatPanel.vue')
+  const html = await renderToString(createSSRApp(ChatPanel).use(pinia))
+  return html
+    .replace(/<!--.*?-->| data-v-[\w-]+(?:="[^"]*")?/gu, '')
+    .replace(/\s*(<[^>]+>)\s*/gu, '$1')
+}
+
+// 表の行ごとの [文, 横に結合する数, 縦に結合する数, 色が付くか] の一覧
+function readCells(html, section) {
+  const [, body] = html.match(new RegExp(`<${section}[^>]*>(.*?)</${section}>`, 'u'))
+  return [...body.matchAll(/<tr[^>]*>(.*?)<\/tr>/gu)].map(([, row]) =>
+    [...row.matchAll(/<t[hd]([^>]*)>(.*?)<\/t[hd]>/gu)].map(([, attributes, text]) => [
+      text,
+      Number(attributes.match(/colspan="(\d+)"/u)[1]),
+      Number(attributes.match(/rowspan="(\d+)"/u)[1]),
+      attributes.includes('chat-panel-table-short'),
+    ]),
+  )
+}
+
+test('不足単位表を，仕様書5章と同じ入れ子の見出しの表として描く', async () => {
+  const pinia = createPinia()
+  const store = start(pinia)
+  store.sendMessage('1年春学期\n情報工学概論Ⅰ')
+  store.sendMessage('以上')
+  store.sendMessage('卒業まであと何単位？')
+  const html = await renderChat(pinia)
+  assert.match(html, /修得単位／必要単位（時間割の科目をすべて修得した場合の見込み）/u)
+  assert.deepEqual(
+    readCells(html, 'thead').map((row) => row.map((cell) => cell.slice(0, 3))),
+    [
+      [
+        ['必修', 1, 4],
+        ['選択', 10, 1],
+        ['合計', 1, 4],
+      ],
+      [
+        ['A', 6, 1],
+        ['B', 3, 1],
+        ['C', 1, 3],
+      ],
+      [
+        ['Ⅰ', 5, 1],
+        ['Ⅱ', 1, 2],
+        ['Ⅰ', 1, 2],
+        ['Ⅱ', 1, 2],
+        ['Ⅲ', 1, 1],
+      ],
+      [
+        ['1a', 1, 1],
+        ['1b', 1, 1],
+        ['1c', 1, 1],
+        ['1d', 1, 1],
+        ['2', 1, 1],
+        ['同志社科目', 1, 1],
+      ],
+    ],
+  )
+  const values = new Map(
+    store.messages.at(-1).内容.表[0].区分表.map((row) => [row.区分, row.修得単位数]),
+  )
+  const cell = (category, required, width, height, short) => [
+    `${values.get(category)}/${required}`,
+    width,
+    height,
+    short,
+  ]
+  assert.deepEqual(readCells(html, 'tbody'), [
+    [
+      cell('必修', 11, 1, 4, true),
+      cell('選択・A・Ⅰ・1a', 2, 1, 1, true),
+      cell('選択・A・Ⅰ・1b', 4, 1, 1, true),
+      cell('選択・A・Ⅰ・1c', 4, 1, 1, true),
+      cell('選択・A・Ⅰ・1d', 10, 1, 1, true),
+      cell('選択・A・Ⅰ・2', '－', 1, 1, false),
+      cell('選択・A・Ⅱ', '－', 1, 2, false),
+      cell('選択・B・Ⅰ', 8, 1, 2, true),
+      cell('選択・B・Ⅱ', 4, 1, 2, true),
+      cell('選択・B・Ⅲ・同志社科目', 2, 1, 1, true),
+      cell('選択・C', '－', 1, 3, false),
+      cell('合計', 128, 1, 4, true),
+    ],
+    [cell('選択・A・Ⅰ', 77, 5, 1, true), cell('選択・B・Ⅲ', 10, 1, 1, true)],
+    [cell('選択・A', 86, 6, 1, true), cell('選択・B', 22, 3, 1, true)],
+    [cell('選択', 117, 10, 1, true)],
+  ])
+
+  const restoredPinia = createPinia()
+  assert.equal(useStore(restoredPinia).restoreState(), true)
+  assert.equal(await renderChat(restoredPinia), html)
+})
+
+test('情報工学専攻の不足単位表は必修・選択・合計の3列にする', async () => {
+  const pinia = createPinia()
+  const store = useStore(pinia)
+  store.initState('情報工学専攻', 1, '4月')
+  store.sendMessage('以上')
+  store.sendMessage('修了まであと何単位？')
+  const html = await renderChat(pinia)
+  assert.deepEqual(readCells(html, 'thead'), [
+    [
+      ['必修', 1, 1, false],
+      ['選択', 1, 1, false],
+      ['合計', 1, 1, false],
+    ],
+  ])
+  assert.deepEqual(readCells(html, 'tbody'), [
+    [
+      ['0/8', 1, 1, true],
+      ['0/－', 1, 1, false],
+      ['0/30', 1, 1, true],
+    ],
+  ])
+})
+
+test('以前の形で保存した不足単位表を表示し、追加する科目がある案にだけ登録ボタンを付ける', async () => {
+  const store = start()
+  store.sendMessage('以上')
+  const table = {
+    表題: '不足単位表',
+    列: ['区分', '必要単位', '修得単位（見込み）', '不足単位'],
+    行: [['1a', 2, 0, 2]],
+    行の書式: [{ 深さ: 3, 強調: true, ラベル: null }],
+  }
+  const addition = { ...course, 学期: '春' }
+  for (const [question, 追加する科目の一覧, 外す科目の一覧] of [
+    ['追加する科目がない案', [], [addition]],
+    ['追加する科目がある案', [addition], []],
+  ]) {
+    chatAnswers.set(question, {
+      文: '以前の回答',
+      表: [table],
+      時間割案: { 追加する科目の一覧, 外す科目の一覧 },
+    })
+    store.sendMessage(question)
+    const pinia = createPinia()
+    assert.equal(useStore(pinia).restoreState(), true)
+    const html = await renderChat(pinia)
+    assert.match(html, /<th scope="col">修得単位（見込み）<\/th>/u)
+    assert.match(html, /<tr class="px-row--warn"><td style="--depth:3;?">1a<\/td>/u)
+    assert.equal(html.includes('この案を時間割に登録'), 追加する科目の一覧.length > 0)
+  }
+})
+
 test('時間割案は対象科目を外してから追加し、件数と登録できなかった理由を伝える', () => {
   const store = start()
   const target = store.courseData.データベース.find((row) => row.科目コード === course.科目コード)

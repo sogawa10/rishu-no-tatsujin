@@ -10,6 +10,8 @@ const FREE_DAY_REQUEST =
 const FREE_DAY_NEGATION =
   /^(?:(?:[ほ欲]しく|もらいたく|く)は?|(?:わけ|訳)では|(?:必要|つもり)[はが])(?:ない|ありません)|^な(?:[。.!?、,]|$)/u
 const ANOTHER_FREE_DAY = /[,、。]([月火水木金土日])(?:曜日?)?も(?:お願い(?:します)?)?[。.!?]*$/u
+// 曜日の直前に書いた学期（例：「春学期の金曜」「秋は金曜」）
+const TERM_BEFORE_DAY = /((?:[春秋](?:学期)?[,、・とや]?)+)(?:だけ)?[のはにも,、]*$/u
 const PLAN_QUESTION =
   /時間割(?:の?案)?を?(?:組んで|作って|組みたい|作りたい|提案して|考えて(?!い?(?:る|ます|た(?!だ))|みた|みました))/u
 const CHECK_QUESTION =
@@ -392,13 +394,29 @@ function chatReply(文, 表 = [], 時間割案 = null) {
   return { 文, 表, 時間割案 }
 }
 
+// 曜日を空ける依頼の部分（否定されたものは除く）
+function freeDayRequests(question) {
+  return [...question.matchAll(FREE_DAY_REQUEST)].filter(
+    (match) => !FREE_DAY_NEGATION.test(question.slice(match.index + match[0].length)),
+  )
+}
+
 function requestedFreeDays(question) {
-  const days = [...question.matchAll(FREE_DAY_REQUEST)]
-    .filter((match) => !FREE_DAY_NEGATION.test(question.slice(match.index + match[0].length)))
-    .flatMap(([, names]) => names.replace(/曜日?/gu, '').match(/[月火水木金土日]/gu))
+  const days = freeDayRequests(question).flatMap(([, names]) =>
+    names.replace(/曜日?/gu, '').match(/[月火水木金土日]/gu),
+  )
   const additionalDay = question.match(ANOTHER_FREE_DAY)?.[1]
   if (days.length && additionalDay) days.push(additionalDay)
   return [...new Set(days)]
+}
+
+// 曜日を空ける学期（'春' または '秋'）．指定がない場合と両方の場合は null
+function requestedFreeTerm(question) {
+  const beforeDays = freeDayRequests(question)
+    .map((match) => question.slice(0, match.index).match(TERM_BEFORE_DAY)?.[1] ?? '')
+    .join('')
+  const terms = new Set((beforeDays || question).match(/[春秋](?!休)/gu))
+  return terms.size === 1 ? [...terms][0] : null
 }
 
 function displayValue(value) {
@@ -475,11 +493,6 @@ function nameFromCourseKey(database, courseKey) {
   return courseDisplayName(course?.科目名 ?? String(courseKey.科目コード), courseKey.クラス)
 }
 
-// 「選択・A・Ⅰ」のような区分の，一番下の区分名
-function categoryName(category) {
-  return category.split('・').at(-1)
-}
-
 // 表に付ける難易度ラベル（付けない場合は null）
 function displayLabel(label) {
   return label === 'なし' ? null : label
@@ -492,16 +505,12 @@ function rowFormat({ 深さ = 0, 強調 = false, ラベル = null }) {
 function shortageTable(rows) {
   return {
     表題: '不足単位表',
-    列: ['区分', '必要単位', '修得単位（見込み）', '不足単位'],
-    行: rows.map(({ 区分, min_credits, 修得単位数, 不足単位数 }) => [
-      categoryName(区分),
-      displayValue(min_credits),
+    区分表: rows.map(({ 区分, min_credits, 修得単位数, 不足単位数 }) => ({
+      区分,
+      必要単位数: min_credits ?? null,
       修得単位数,
       不足単位数,
-    ]),
-    行の書式: rows.map(({ 区分, 不足単位数 }) =>
-      rowFormat({ 深さ: 区分.split('・').length - 1, 強調: 不足単位数 > 0 }),
-    ),
+    })),
   }
 }
 
@@ -523,12 +532,13 @@ function lowestShortages(rows) {
 }
 
 // 時間割の確認の総評
-function checkSummary(program, { 不足単位表, 追加候補の一覧, 代替案 }) {
+function checkSummary(program, { 不足単位表, 追加候補の一覧 }, difficultNames) {
   const goal = program === '大学院' ? '修了' : '卒業'
   const total = 不足単位表.at(-1).不足単位数
-  const counts =
-    `空きコマに入る追加候補が${追加候補の一覧.length}件，` +
-    `高難易度の科目が${代替案.length}件あります．`
+  const candidates = `空きコマに入る追加候補が${追加候補の一覧.length}件`
+  const counts = difficultNames.length
+    ? `${candidates}，高難易度の科目が${difficultNames.length}件（${difficultNames.join('，')}）あります．`
+    : `${candidates}あり，高難易度の科目はありません．`
   if (total === 0) return `この時間割をすべて修得すれば，${goal}要件を満たします．${counts}`
 
   const details = lowestShortages(不足単位表)
@@ -538,12 +548,14 @@ function checkSummary(program, { 不足単位表, 追加候補の一覧, 代替�
   return `この時間割をすべて修得すると，${goal}まであと${total}単位です${breakdown}．${counts}`
 }
 
-function formatTimetableAnswer(context, result, checking, freeDay) {
+function formatTimetableAnswer(context, result, checking, freeDay, freeTerms) {
   if (freeDay && !Array.isArray(result.外す科目の一覧)) {
     return chatReply('曜日を指定した時間割案を作成できませんでした．')
   }
   const { database, config, program } = context
   const { 不足単位表, 追加候補の一覧, 外す科目の一覧 = [], 代替案 = [] } = result
+  const courseName = (course) =>
+    getCourseContent(database, course)?.科目名 ?? String(course.科目コード)
   const additions = []
   const candidateFormats = []
   const candidateRows = 追加候補の一覧.map((candidate) => {
@@ -562,11 +574,16 @@ function formatTimetableAnswer(context, result, checking, freeDay) {
       displayValue(理由),
     ]
   })
-  const plan = { 追加する科目の一覧: additions, 外す科目の一覧 }
+  // 登録ボタンを付けるのは，時間割の作成の回答だけ
+  const plan = checking || freeDay ? null : { 追加する科目の一覧: additions, 外す科目の一覧: [] }
   const tables = checking ? [shortageTable(不足単位表)] : []
-  const lines = [checking ? checkSummary(program, result) : '今年度の時間割案です．']
+  const difficultNames = 代替案.map(({ 高難易度の科目 }) => courseName(高難易度の科目))
+  const lines = [
+    checking ? checkSummary(program, result, difficultNames) : '今年度の時間割案です．',
+  ]
   if (freeDay) {
-    lines[0] = `${freeDay}曜日を空けるための時間割案です．`
+    const terms = freeTerms.map((term) => `${term}学期`).join('と')
+    lines[0] = `${terms}の${freeDay}曜日を空ける案です．`
     const keptNames = result.外せない科目名の一覧
     if (!Array.isArray(keptNames)) {
       lines.push('必修科目や登録必須の科目は外せないため，指定した曜日に残ることがあります．')
@@ -585,7 +602,7 @@ function formatTimetableAnswer(context, result, checking, freeDay) {
     行: candidateRows,
     行の書式: candidateFormats,
   })
-  if (additions.length < candidateRows.length) {
+  if (plan && additions.length < candidateRows.length) {
     lines.push('学期を確認できない追加候補は，登録用の案から除いています．')
   }
   if (!additions.length && !外す科目の一覧.length) {
@@ -611,8 +628,10 @@ function formatTimetableAnswer(context, result, checking, freeDay) {
       列: ['元の科目', '代替候補', '理由'],
       行: alternativeRows,
     })
-  } else {
-    lines.push('代替候補となる科目はありません．')
+  }
+  const withoutAlternatives = difficultNames.filter((_, i) => !代替案[i].代替候補の一覧.length)
+  if (withoutAlternatives.length) {
+    lines.push(`${withoutAlternatives.join('，')}の代わりになる科目はありません．`)
   }
   return chatReply(lines.join('\n'), tables, plan)
 }
@@ -665,6 +684,10 @@ export function answerChat(
     return chatReply('空ける曜日は，月曜日から土曜日の中で1つだけ指定してください．')
   }
   const freeDay = days[0] ?? null
+  const freeTerm = freeDay === null ? null : requestedFreeTerm(compact)
+  if (freeTerm === '春' && meta.現在の時期 === '9月') {
+    return chatReply('9月のため，春学期の時間割は変更できません．')
+  }
   const planning = freeDay !== null || PLAN_QUESTION.test(compact)
   if (!planning && (SHORTAGE_QUESTION.test(compact) || SHORTAGE_CONTEXT_QUESTION.test(compact))) {
     const { 不足単位表 } = getShortage(database, config, records, manualCourses)
@@ -684,9 +707,11 @@ export function answerChat(
       meta.現在の学年,
       meta.現在の時期,
     ]
-    const result = planning ? planTimetable(...args, freeDay) : checkTimetable(...args)
+    const result = planning ? planTimetable(...args, freeDay, freeTerm) : checkTimetable(...args)
     const context = { database, config, program, records, manualCourses }
-    return formatTimetableAnswer(context, result, !planning, freeDay)
+    const targetTerms = meta.現在の時期 === '9月' ? ['秋'] : ['春', '秋']
+    const freeTerms = freeTerm ? [freeTerm] : targetTerms
+    return formatTimetableAnswer(context, result, !planning, freeDay, freeTerms)
   }
 
   if (

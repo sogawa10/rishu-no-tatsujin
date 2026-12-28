@@ -144,6 +144,43 @@ test('時間割の作成と確認は，理由付きの追加候補の一覧を�
   assert.deepEqual(planTimetable(...args, '月').追加候補の一覧, [])
 })
 
+test('空ける学期を指定すると，その学期の科目だけを外し，その学期の追加候補だけを返す', () => {
+  const both = (code, day) => [
+    course(code, 'A', '2', [day, [1]]),
+    course(code + 1, 'A', '2', [day, [1]], undefined, { 開講期間: '秋' }),
+  ]
+  const database = [...both(301, '金'), ...both(303, '火'), ...both(305, '金')]
+  const records = [
+    { ...key(301), 学年: 2, 学期: '春', 修得状況: '履修中' },
+    { ...key(302), 学年: 2, 学期: '秋', 修得状況: '履修中' },
+  ]
+  const plan = (term, month = '4月') => {
+    const result = planTimetable(
+      database,
+      config,
+      '学部',
+      true,
+      records,
+      [],
+      2,
+      month,
+      '金',
+      ...(term === undefined ? [] : [term]),
+    )
+    return [result.外す科目の一覧, result.追加候補の一覧].map((rows) =>
+      rows.map(({ 科目コード }) => 科目コード),
+    )
+  }
+  assert.deepEqual(plan('春'), [[301], [303]])
+  assert.deepEqual(plan('秋'), [[302], [304]])
+  assert.deepEqual(plan(null), [
+    [301, 302],
+    [303, 304],
+  ])
+  assert.deepEqual(plan(undefined), plan(null))
+  assert.deepEqual(plan(null, '9月'), [[302], [304]])
+})
+
 test('代替候補に，同じコマか空きコマに入る理由を付ける', () => {
   const database = [
     course(201, 'A', '2', ['月', [1]], '高難易度'),

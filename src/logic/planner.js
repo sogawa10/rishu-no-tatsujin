@@ -11,8 +11,10 @@ import { canAddCourse, getFreeSlots } from './timetable.js'
 
 const WEEKDAYS = ['月', '火', '水', '木', '金', '土']
 
-// 現在の時期から，時間割を組む・確認する学期を決める（4月なら春・秋，9月なら秋のみ）
-function getTargetTerms(currentTerm) {
+// 現在の時期から，時間割を組む・確認する学期を決める（4月なら春・秋，9月なら秋のみ）．
+// 空ける学期 freeTerm がある場合は，その学期だけにする
+function getTargetTerms(currentTerm, freeTerm = null) {
+  if (freeTerm != null) return [freeTerm]
   return currentTerm === '9月' ? ['秋'] : ['春', '秋']
 }
 
@@ -268,10 +270,11 @@ function pickCandidates(
   currentYear,
   currentTerm,
   day = null,
+  freeTerm = null,
 ) {
   let working = records
   const picked = []
-  for (const term of getTargetTerms(currentTerm)) {
+  for (const term of getTargetTerms(currentTerm, freeTerm)) {
     const timetable = getTermTimetable(working, manualCourses, currentYear, term)
     const freeSlots = getFreeSlots(database, timetable.records, timetable.manualCourses).filter(
       (slot) => slot.開講曜日 !== day,
@@ -430,7 +433,8 @@ export function getRequiredCourses(
 
 // records と manualCourses は store の履修状況とデータベースにない科目（すべて）．
 // freeDay は空ける曜日（"月"〜"土"）．空ける曜日がない場合は null（省略可）で，
-// 外す科目の一覧と外せない科目名の一覧はどちらも空の一覧になる
+// 外す科目の一覧と外せない科目名の一覧はどちらも空の一覧になる．
+// freeTerm は空ける学期（"春" または "秋"）．指定がない場合は null（省略可）
 export function planTimetable(
   database,
   config,
@@ -441,6 +445,7 @@ export function planTimetable(
   currentYear,
   currentTerm,
   freeDay = null,
+  freeTerm = null,
 ) {
   const { 不足単位表 } = getShortage(database, config, records, manualCourses)
 
@@ -454,7 +459,7 @@ export function planTimetable(
           records,
           manualCourses,
           currentYear,
-          getTargetTerms(currentTerm),
+          getTargetTerms(currentTerm, freeTerm),
           freeDay,
         )
   const rest = withoutRemoved(records, manualCourses, removed, currentYear)
@@ -468,6 +473,7 @@ export function planTimetable(
     currentYear,
     currentTerm,
     freeDay,
+    freeTerm,
   )
   return {
     不足単位表,

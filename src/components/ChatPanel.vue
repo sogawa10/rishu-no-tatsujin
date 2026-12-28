@@ -6,8 +6,9 @@
 //   { 送信者, 内容: { 文, 表, 入力欄, 時間割案 } }
 //   送信者     ：'ユーザー' または 'システム'
 //   内容.文    ：string または null
-//   内容.表    ：[{ 表題, 列, 行, 行の書式?, ラベル? }]（answerChat の出力の「表」と同じ形．ないときは空の配列）
+//   内容.表    ：[{ 表題, 列, 行, 行の書式?, ラベル?, 区分表? }]（answerChat の出力の「表」と同じ形．ないときは空の配列）
 //               行の書式：行ごとの { 深さ, 強調, ラベル }，ラベル：表題の横に付ける難易度ラベル
+//               区分表：不足単位表の { 区分, 必要単位数, 修得単位数, 不足単位数 } の一覧（列・行の代わりに持つ）
 //   内容.入力欄：{ 科目名, 学年, 学期 } または null
 //               registerPastCourses で見つからなかった科目の入力欄（ManualCourseForm）に渡す値．
 //               学期が null の場合は，入力欄で学期を選ぶ
@@ -44,9 +45,42 @@ function onKeydown(event) {
   send()
 }
 
-// 登録ボタンを表示する時間割案か（追加する科目か外す科目が1つ以上ある案だけ）
+// 登録ボタンを表示する時間割案か（追加する科目が1つ以上ある案だけ）
 function canRegisterPlan(plan) {
-  return Boolean(plan?.追加する科目の一覧.length || plan?.外す科目の一覧.length)
+  return Boolean(plan?.追加する科目の一覧.length)
+}
+
+// 区分表を，仕様書5章と同じ入れ子の見出しの表にする．
+// 見出し・値とも，行ごとのマス { 文, 横, 縦, 不足 } の一覧（横・縦は結合するマスの数）
+function nestCategories(rows) {
+  const nodes = new Map()
+  const top = []
+  for (const row of rows) {
+    const names = row.区分.split('・')
+    const node = { 名前: names.at(-1), 深さ: names.length, row, 下位: [] }
+    const parent = nodes.get(names.slice(0, -1).join('・'))
+    ;(parent?.下位 ?? top).push(node)
+    nodes.set(row.区分, node)
+  }
+
+  const depth = Math.max(...[...nodes.values()].map((node) => node.深さ))
+  const 見出し = Array.from({ length: depth }, () => [])
+  const 値 = Array.from({ length: depth }, () => [])
+  const countLowest = (node) => node.下位.reduce((sum, child) => sum + countLowest(child), 0) || 1
+  const place = (node) => {
+    const lowest = node.下位.length === 0
+    const size = { 横: countLowest(node), 縦: lowest ? depth - node.深さ + 1 : 1 }
+    const { 必要単位数, 修得単位数, 不足単位数 } = node.row
+    見出し[node.深さ - 1].push({ 文: node.名前, ...size })
+    値[lowest ? 0 : depth - node.深さ].push({
+      文: `${修得単位数}/${必要単位数 ?? '－'}`,
+      不足: 不足単位数 > 0,
+      ...size,
+    })
+    node.下位.forEach(place)
+  }
+  top.forEach(place)
+  return { 見出し, 値 }
 }
 
 // 難易度ラベルのバッジ（SlotDialog と同じ見た目）
@@ -60,13 +94,24 @@ function rowLabel(table, index) {
   return table.行の書式?.[index]?.ラベル
 }
 
-// メッセージが増えたら，一番下までスクロールする
+// メッセージが増えたら，増えた中で最初のシステムの発言の先頭までスクロールする．
+// 最初の表示と，システムの発言が増えていないときは，一番下までスクロールする
+const SCROLL_MARGIN = 8 // 発言の上に残す余白（px）
 const log = ref(null)
 watch(
   () => store.messages.length,
-  async () => {
+  async (length, oldLength = length) => {
     await nextTick()
-    if (log.value) log.value.scrollTop = log.value.scrollHeight
+    if (!log.value) return
+    const index = store.messages.findIndex(
+      (message, i) => i >= oldLength && message.送信者 === 'システム',
+    )
+    if (index === -1) {
+      log.value.scrollTop = log.value.scrollHeight
+      return
+    }
+    const top = log.value.children[index].getBoundingClientRect().top
+    log.value.scrollTop += top - log.value.getBoundingClientRect().top - SCROLL_MARGIN
   },
   { immediate: true },
 )
@@ -95,7 +140,43 @@ watch(
 
           <!-- 表（不足単位表，得点分布など）．横に長いときは，表だけを横にスクロールする -->
           <div v-for="(table, j) in message.内容?.表 ?? []" :key="j" class="chat-panel-table-wrap">
-            <table class="chat-panel-table">
+            <table v-if="table.区分表" class="chat-panel-table chat-panel-table--nested">
+              <caption>
+                【{{
+                  table.表題
+                }}】
+                <span class="chat-panel-table-note"
+                  >修得単位／必要単位（時間割の科目をすべて修得した場合の見込み）</span
+                >
+              </caption>
+              <thead>
+                <tr v-for="(cells, k) in nestCategories(table.区分表).見出し" :key="k">
+                  <th
+                    v-for="(cell, l) in cells"
+                    :key="l"
+                    :scope="cell.横 > 1 ? 'colgroup' : 'col'"
+                    :colspan="cell.横"
+                    :rowspan="cell.縦"
+                  >
+                    {{ cell.文 }}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="(cells, k) in nestCategories(table.区分表).値" :key="k">
+                  <td
+                    v-for="(cell, l) in cells"
+                    :key="l"
+                    :class="{ 'chat-panel-table-short': cell.不足 }"
+                    :colspan="cell.横"
+                    :rowspan="cell.縦"
+                  >
+                    {{ cell.文 }}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <table v-else class="chat-panel-table">
               <caption v-if="table.表題">
                 【{{
                   table.表題
@@ -207,6 +288,7 @@ watch(
 /* 表や入力欄がある吹き出しは，横幅いっぱいまで広げる */
 .chat-panel-bubble--wide {
   flex: 1;
+  min-width: 0;
   max-width: none;
 }
 
@@ -244,8 +326,24 @@ watch(
   background: var(--purple-300);
   white-space: nowrap;
 }
-.chat-panel-table tbody tr:nth-child(even) {
+.chat-panel-table:not(.chat-panel-table--nested) tbody tr:nth-child(even) {
   background: var(--purple-100);
+}
+/* 不足単位表（入れ子の見出しの表） */
+.chat-panel-table--nested th,
+.chat-panel-table--nested td,
+.chat-panel-table--nested td:first-child {
+  padding: 2px var(--sp-1);
+  text-align: center;
+  vertical-align: middle;
+  white-space: nowrap;
+}
+.chat-panel-table--nested .chat-panel-table-short {
+  background: var(--course-required-bg);
+}
+.chat-panel-table-note {
+  display: block;
+  font-size: var(--fs-xs);
 }
 .chat-panel-table-empty {
   color: var(--color-text-sub);
