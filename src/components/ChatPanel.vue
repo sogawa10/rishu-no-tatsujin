@@ -300,6 +300,7 @@ watch(
 .chat-panel-table-wrap {
   margin-top: var(--sp-2);
   overflow-x: auto;
+  container-type: inline-size;
 }
 .chat-panel-table {
   width: 100%;
@@ -333,10 +334,16 @@ watch(
 .chat-panel-table--nested th,
 .chat-panel-table--nested td,
 .chat-panel-table--nested td:first-child {
-  padding: 2px var(--sp-1);
+  padding: 2px 1px;
   text-align: center;
   vertical-align: middle;
   white-space: nowrap;
+}
+/* 列が多い不足単位表は，ノートパソコンの幅では文字を小さくして収める */
+@container (max-width: 455px) {
+  .chat-panel-table--nested:has(td:nth-child(12)) {
+    font-size: var(--fs-xs);
+  }
 }
 .chat-panel-table--nested .chat-panel-table-short {
   background: var(--course-required-bg);
