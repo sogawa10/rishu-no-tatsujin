@@ -95,6 +95,7 @@ npm run preview
 | `npm run dev`     | 開発サーバーを起動する           |
 | `npm run lint`    | コードの間違いをチェックする     |
 | `npm run format`  | コードの書き方を自動でそろえる   |
+| `npm test`        | 結合テストを実行する             |
 | `npm run build`   | 本番用にビルドする               |
 | `npm run preview` | ビルドした結果を表示して確認する |
 
@@ -132,9 +133,34 @@ src/
     ├── timetable.js         時間割の処理
     ├── planner.js           時間割の作成・確認
     └── chat.js              チャットの回答の作成
+
+tests/
+├── run.js               テストの起動
+├── helpers.js           画面の操作と読み取り
+├── data.test.js         データベースと設定ファイル
+├── setup.test.js        初回設定と過去の科目の登録
+├── timetable.test.js    時間割の登録と登録上限
+├── credits.test.js      不足単位数
+├── chat-course.test.js  授業概要・得点分布・授業の推薦
+├── chat-plan.test.js    時間割の作成・確認と案の登録
+├── term.test.js         次の学期への移動と保存データの復元
+└── scenario.test.js     入学から最終学年までの通し
 ```
 
 各ファイルの担当者はガントチャートを見てください．
+
+## 結合テスト
+
+`tests/` に，画面を操作して，実際のデータベースと設定ファイルで動作を確かめるテストがあります（Vitest を使用）．
+
+```bash
+npm test                 # すべて実行
+npm test -- chat-plan    # ファイル名で絞って実行
+```
+
+- 初めて実行する前と，`package.json` が変わったときは，`npm install` を実行してください．
+- 正しい結果は，アプリの出力ではなく仕様書から決めます．失敗したら仕様書を読み，アプリの間違いならアプリを，仕様書が変わったならテストを直してください．
+- `npx vitest` ではなく `npm test` で実行してください（Windows では，ターミナルによって `npx vitest` が動かないことがあります）．
 
 ## 作業の進め方
 
@@ -161,12 +187,13 @@ git switch -c feature/courseData
 ```bash
 npm run lint
 npm run format
+npm test
 git add .
 git commit -m "getShortageを実装"
 ```
 
-- コミットする前に，`npm run lint` と `npm run format` を実行してください．
-- `npm run format` は `src/` の中だけを整形します．`src/` の外のファイル（`index.html` など）を変更した場合は，`npx prettier --write <ファイル名>` も実行してください．
+- コミットする前に，`npm run lint`，`npm run format`，`npm test` を実行してください．
+- `npm run format` は `src/` と `tests/` の中だけを整形します．それ以外のファイル（`index.html` など）を変更した場合は，`npx prettier --write <ファイル名>` も実行してください．
 - コミットメッセージは，何をしたかが分かるように日本語で書いて構いません．
 
 ### 3. push してプルリクエストを出す
