@@ -57,7 +57,7 @@ describe('過去に修得した科目の登録', () => {
   test('学年・学期を書くと，その学期の修得済み科目になる', async () => {
     const page = await startApp(INTELLIGENT, 2, '4月', { finish: false })
     expect(page.shortage()).toBe(128)
-    const replies = await page.send('1年春学期\n情報工学概論Ⅰ\n解析学Ⅰ\n情報工学概論Ⅰ')
+    const replies = await page.send('1年春学期\n情報工学概論Ⅰ\n解析学Ⅰ')
     expect(texts(replies)).toEqual([
       '1年春学期の科目を2件登録しました．続けて次の学期を送るか，すべて送り終えたら「以上」と送ってください．',
     ])
@@ -68,9 +68,17 @@ describe('過去に修得した科目の登録', () => {
       { 学年: 1, 学期: '春', 科目コード: 11610070, クラス: null, 修得状況: '修得' },
     ])
 
-    // 登録済みの科目だけを送っても増えない
-    expect(await page.send('1年春学期\n情報工学概論Ⅰ')).toEqual([])
+    // 登録済みの科目だけを送っても増えず，登録済みと伝える
+    expect(texts(await page.send('1年春学期\n情報工学概論Ⅰ\n解析学Ⅰ'))).toEqual([
+      '情報工学概論Ⅰはすでに登録されています．\n解析学Ⅰはすでに登録されています．',
+    ])
     expect(page.shortage()).toBe(125)
+
+    // 登録できた科目がある場合は，件数に続けて伝える（同じ科目を2回書いても1回だけ伝える）
+    expect(texts(await page.send('1年春学期\n線形代数学Ⅰ\n解析学Ⅰ\n解析学Ⅰ'))).toEqual([
+      '1年春学期の科目を1件登録しました．続けて次の学期を送るか，すべて送り終えたら「以上」と送ってください．',
+      '解析学Ⅰはすでに登録されています．',
+    ])
   })
 
   test('学年だけを書くと，科目の開講期間の学期に登録する', async () => {
@@ -122,6 +130,20 @@ describe('過去に修得した科目の登録', () => {
     ])
   })
 
+  test('同じ科目は，クラスが違っても1つまで登録する', async () => {
+    const page = await startApp(INTELLIGENT, 2, '4月', { finish: false })
+    const name = '建学の精神とキリスト教'
+    expect(texts(await page.send(`1年\n${name} クラス501\n${name} クラス505`))).toEqual([
+      '1年の科目を1件登録しました（春学期1件）．続けて次の学年を送るか，すべて送り終えたら「以上」と送ってください．',
+      `${name}（クラス501）はすでに登録されています．`,
+    ])
+    // 送ったクラスではなく，登録されているクラスを伝える
+    expect(texts(await page.send(`1年\n${name} クラス505`))).toEqual([
+      `${name}（クラス501）はすでに登録されています．`,
+    ])
+    expect(page.store.records.map(({ クラス }) => クラス)).toEqual([501])
+  })
+
   test('データベースにない科目は，表示された入力欄から登録する', async () => {
     const page = await startApp(INTELLIGENT, 2, '4月', { finish: false })
     const [{ 文, 入力欄 }] = await page.send('1年春学期\n英語セミナー１')
@@ -151,8 +173,15 @@ describe('過去に修得した科目の登録', () => {
     expect(page.wrapper.find('.manual-form').text()).toBe('「英語セミナー１」を登録しました．')
     expect(page.shortage()).toBe(126)
 
-    // 同じ学期の同じ科目名は，もう入力欄を出さない
-    expect(await page.send('1年春学期\n英語セミナー１')).toEqual([])
+    // 同じ学期の同じ科目名は，もう入力欄を出さず，登録済みと伝える
+    for (const heading of ['1年春学期', '1年']) {
+      const [again, ...others] = await page.send(`${heading}\n英語セミナー１`)
+      expect(again).toMatchObject({
+        文: '英語セミナー１はすでに登録されています．',
+        入力欄: null,
+      })
+      expect(others).toEqual([])
+    }
     const reply = await (await page.send('以上'), page.ask('あと何単位？'))
     expect(reply.表[0].区分['選択・B・Ⅰ']).toBe('2/8')
   })

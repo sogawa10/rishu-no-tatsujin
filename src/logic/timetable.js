@@ -159,7 +159,7 @@ export function getFreeSlots(database, records, manualCourses) {
  * 「集中・インターネット」欄から開いたとき(day, period が null)は,
  * 開講コマの曜日が集中またはインターネットの科目を返す(集中とインターネットの両方).
  * day に "集中" または "インターネット" を渡した場合は, その曜日の科目だけを返す.
- * 次の科目は一覧から除く(どちらもクラスまで区別する):
+ * 次の科目は一覧から除く(どちらも, クラスが違っても同じ科目コードなら除く):
  *   修得済みの科目 / 時間割に登録済み(修得状況が「履修中」)の科目
  * また, 配当年次が現在の学年より上の科目も除く(配当年次がない情報工学専攻は絞り込まない).
  * records: 履修状況(すべて).
@@ -196,13 +196,11 @@ export function getSlotCourses(
   }
 
   const earnedCodes = getEarnedCourses(records, [])['修得済み科目コードの一覧']
-  const registeredCodes = records
-    .filter((record) => record['修得状況'] === '履修中')
-    .map(toCodeObject)
-  const excluded = [...earnedCodes, ...registeredCodes]
+  const registered = records.filter((record) => record['修得状況'] === '履修中')
+  const excluded = new Set([...earnedCodes, ...registered].map((course) => course['科目コード']))
 
   return codes
-    .filter((code) => !excluded.some((e) => isSameCourse(e, code)))
+    .filter((code) => !excluded.has(code['科目コード']))
     .filter(
       (code) =>
         !hasAssignedYear ||
@@ -233,6 +231,7 @@ export function getSlotCourses(
  * 登録する科目がデータベースに見つからない場合は null を返す.
  * 履修状況の科目がデータベースに見つからない場合は, その科目だけ飛ばして判定する.
  * records: 履修状況(すべて). manualCourses: データベースにない科目(すべて).
+ * 同じ科目は1つまでとし, クラスが違っても同じ科目コードなら「修得済み」「登録済み」とする.
  * course: データベースの科目は科目コード { 科目コード, クラス } (クラスがない科目は クラス: null).
  *         データベースにない科目は, その科目の内容(科目名, 単位, 科目区分1〜4, 開講曜日, 開講講時,
  *         あれば学年・学期).
@@ -271,12 +270,13 @@ export function canAddCourse(
     }
   } else {
     const earnedCodes = getEarnedCourses(records, manualCourses)['修得済み科目コードの一覧']
-    if (earnedCodes.some((code) => isSameCourse(code, course))) {
+    const isSameCode = (row) => row['科目コード'] === toCodeObject(course)['科目コード']
+    if (earnedCodes.some(isSameCode)) {
       return '修得済み'
     }
     // 集中・インターネットの科目はコマを使わないため, 時間割に登録済みかどうかを別に確かめる
     const registered = records.some(
-      (record) => record['修得状況'] === '履修中' && isSameCourse(record, course),
+      (record) => record['修得状況'] === '履修中' && isSameCode(record),
     )
     if (registered) {
       return '登録済み'

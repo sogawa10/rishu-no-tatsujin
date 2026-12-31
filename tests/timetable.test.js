@@ -122,6 +122,25 @@ describe('空きコマの科目一覧', () => {
     // 必修 2/11
     expect(page.shortage()).toBe(126)
   })
+
+  test('登録済み・修得済みの科目は，別のクラスも示さない', async () => {
+    const page = await startApp(INTELLIGENT, 4, '4月', {
+      past: ['1年\n建学の精神とキリスト教 クラス505'],
+    })
+    const names = async () => {
+      await page.openIntensive()
+      const found = page.slotCourses().map(({ 科目 }) => 科目)
+      await page.button('閉じる').trigger('click')
+      return found
+    }
+    expect((await names()).filter((name) => name.startsWith('建学の精神'))).toEqual([])
+    expect((await names()).filter((name) => name.startsWith('卒業論文Ⅰ')).length).toBe(6)
+    expect(await page.add(null, null, '卒業論文Ⅰ（クラス14）')).toBeNull()
+    expect((await names()).filter((name) => name.startsWith('卒業論文Ⅰ'))).toEqual([])
+    // 削除すると，別のクラスを選び直せる
+    await page.remove('卒業論文Ⅰ')
+    expect((await names()).filter((name) => name.startsWith('卒業論文Ⅰ')).length).toBe(6)
+  })
 })
 
 describe('科目の登録と取り外し', () => {
@@ -199,6 +218,23 @@ describe('登録できない理由', () => {
     expect(store.addCourse('秋', { 科目コード: 11610020, クラス: null })).toBe('登録済み')
     expect(store.addCourse('春', { 科目コード: 11610162, クラス: null })).toBe('変更できない学期')
     expect(store.addCourse('秋', { 科目コード: 1, クラス: null })).toBeNull()
+  })
+
+  test('修得済み・登録済み：クラスが違っても，同じ科目は1つまで', async () => {
+    const { store } = await startApp(INTELLIGENT, 4, '4月', {
+      past: ['1年\n建学の精神とキリスト教 クラス505'],
+    })
+    expect(store.addCourse('春', { 科目コード: 16001000, クラス: 501 })).toBe('修得済み')
+    // 内容がクラスごとに違う科目も，学期をまたいで1つまで
+    expect(store.addCourse('春', { 科目コード: 16000026, クラス: 1 })).toBe('できる')
+    expect(store.addCourse('秋', { 科目コード: 16000026, クラス: 11 })).toBe('登録済み')
+  })
+
+  test('落単した科目は，別のクラスでも登録し直せる', async () => {
+    const page = await startApp(INTELLIGENT, 2, '4月')
+    expect(page.store.addCourse('春', { 科目コード: 16001000, クラス: 501 })).toBe('できる')
+    await page.advance(['建学の精神とキリスト教（クラス501）'])
+    expect(page.store.addCourse('秋', { 科目コード: 16001000, クラス: 505 })).toBe('できる')
   })
 
   test('上限超過：1学期30単位', async () => {

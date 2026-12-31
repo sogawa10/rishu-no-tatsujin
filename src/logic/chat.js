@@ -23,6 +23,9 @@ const SHORTAGE_QUESTION =
 const SHORTAGE_CONTEXT_QUESTION =
   /(?:単位数?|(?:卒業|修了|履修)(?:の?要件)?)(?:では|には|は|が|も|で|に|の)?(?:不足|足り|大丈夫)/u
 const RECOMMENDATION_QUESTION = /学べる|(?:授業|科目)\s*(?:は|が)\s*(?:ある|ありま(?:す|せん))/u
+// 科目名があっても，内容に合う授業を探していると分かる聞き方（例：「機械学習を学べる授業は？」）
+const COURSE_SEARCH_QUESTION =
+  /学べる(?:授業|科目|講義)|(?:授業|科目)(?:は|が)(?:ある|ありま(?:す|せん))/u
 const COURSE_INFO_QUESTION = /概要|授業内容|教科書|どんな(?:授業|科目|講義)/u
 const DISPLAY_TOPIC_QUESTION =
   /(?:概要|授業内容|教科書|得点分布|成績(?:の?評価(?:の?基準)?)?|難易度|難しさ|楽単)について|について(?:は|の)?(?:概要|授業内容|教科書|得点分布|成績|難易度|難しさ|楽単)/u
@@ -249,18 +252,14 @@ export function recommendCourse(database, config, program, searchText, records) 
   const keywords = splitRecommendationKeywords(searchText)
   if (keywords.length === 0) return []
 
-  // 推薦からは，科目コードとクラスで識別できる修得済み科目だけを参照する．
-  const { 修得済み科目コードの一覧 } = getEarnedCourses(records, [])
+  // 推薦からは，科目コードで識別できる修得済み科目だけを参照する．クラスが違っても同じ科目として除く
+  const earnedCodes = new Set(
+    getEarnedCourses(records, []).修得済み科目コードの一覧.map((earned) => earned.科目コード),
+  )
   const candidates = []
 
   for (const { 科目コード, クラス } of database) {
-    if (
-      修得済み科目コードの一覧.some(
-        (earned) => earned.科目コード === 科目コード && earned.クラス === クラス,
-      )
-    ) {
-      continue
-    }
+    if (earnedCodes.has(科目コード)) continue
 
     const courseKey = { 科目コード, クラス }
     const course = getCourseContent(database, courseKey)
@@ -664,7 +663,7 @@ export function answerChat(
   const mentioned = compact ? findMentionedCourses(database, compact) : []
   const showGrades = GRADE_QUESTION.test(compact)
 
-  if (mentioned.length) {
+  if (mentioned.length && !COURSE_SEARCH_QUESTION.test(compact)) {
     const classes = readClassNumbers(normalized)
     const selected = classes?.size
       ? mentioned.filter((course) => classes.has(course.クラス))
