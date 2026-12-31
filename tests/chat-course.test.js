@@ -236,10 +236,33 @@ describe('授業の推薦（機能5）', () => {
     )
   })
 
-  test('科目名と一致する言葉は，推薦より科目の回答を優先する', async () => {
+  test('科目名と一致する言葉でも，授業を探す聞き方なら推薦する', async () => {
     const page = await startApp(INTELLIGENT, 1, '4月')
-    const reply = await page.ask('機械学習について学べる授業はある？')
-    expect([firstLine(reply), titles(reply)]).toEqual(['機械学習', ['基本情報', '成績評価基準']])
+    for (const question of [
+      '機械学習について学べる授業はある？',
+      '機械学習を学べる授業は？',
+      '機械学習の授業はありますか？',
+    ]) {
+      const reply = await page.ask(question)
+      expect(titles(reply)).toEqual(['推薦科目'])
+      const names = reply.表[0].行.flat()
+      expect(names[0]).toBe('機械学習')
+      expect(names.length).toBeGreaterThan(1)
+    }
+  })
+
+  test('授業を探す聞き方でなければ，科目名の科目について答える', async () => {
+    const page = await startApp(INTELLIGENT, 1, '4月')
+    for (const question of [
+      '機械学習の概要を教えて',
+      '機械学習について教えて',
+      '機械学習では何が学べる？',
+      '機械学習はどんな授業？',
+    ]) {
+      const reply = await page.ask(question)
+      expect([firstLine(reply), titles(reply)]).toEqual(['機械学習', ['基本情報', '成績評価基準']])
+    }
+    expect(titles(await page.ask('機械学習の授業は難しい？'))).toContain('得点分布')
   })
 })
 
@@ -606,7 +629,7 @@ describe('テスト用データベースでの照合', () => {
     expect(recommend(catalog, 'Cプログラミング1.5')).toEqual([key(102)])
   })
 
-  test('推薦は，修得したクラスだけを除いてから，クラス違いをまとめて5件に絞る', () => {
+  test('推薦は，修得した科目をクラス違いも除いてから，クラス違いをまとめて5件に絞る', () => {
     const catalog = [
       course('演習A', 101, 1),
       course('演習A', 101, 2),
@@ -616,10 +639,11 @@ describe('テスト用データベースでの照合', () => {
     const rest = [key(201), key(202), key(203), key(204)]
     expect(recommend(catalog, '演習')).toEqual([key(101, 1), ...rest])
     const records = [
-      { ...key(101, 1), 修得状況: '修得' },
       { ...key(101, 2), 修得状況: '落単' },
       { ...key(201), 修得状況: '履修中' },
     ]
-    expect(recommend(catalog, '演習', records)).toEqual([key(101, 2), ...rest])
+    expect(recommend(catalog, '演習', records)).toEqual([key(101, 1), ...rest])
+    const earned = [...records, { ...key(101, 1), 修得状況: '修得' }]
+    expect(recommend(catalog, '演習', earned)).toEqual([...rest, key(205)])
   })
 })

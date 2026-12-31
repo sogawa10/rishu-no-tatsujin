@@ -5,7 +5,13 @@ import {
   getQuestionExamples,
   parseCourseList,
 } from '../logic/chat.js'
-import { getCourseContent, isSameCourse, loadData, toCodeObject } from '../logic/courseData.js'
+import {
+  getCourseContent,
+  getDisplayName,
+  isSameCourse,
+  loadData,
+  toCodeObject,
+} from '../logic/courseData.js'
 import { getRequiredCourses } from '../logic/planner.js'
 import { canAddCourse, PERIODS, WEEKDAYS } from '../logic/timetable.js'
 
@@ -348,9 +354,15 @@ export const useStore = defineStore('main', {
       this.$patch((state) => {
         const counts = { 春: 0, 秋: 0 }
         const notYet = new Set()
+        const already = new Set()
         for (const course of found) {
-          if (state.records.some((row) => isSameCourse(row, course))) continue
           const { 科目名, 開講期間 } = getCourseContent(データベース, course)
+          // クラスが違っても，同じ科目は1つまで
+          const registered = state.records.find((row) => row.科目コード === course.科目コード)
+          if (registered) {
+            already.add(getDisplayName({ 科目名, クラス: registered.クラス }))
+            continue
+          }
           const courseTerm = term ?? 開講期間
           if (!isPastTerm(this.meta, year, courseTerm)) {
             notYet.add(`${科目名}は${year}年${courseTerm}学期の科目のため，まだ登録できません．`)
@@ -365,12 +377,19 @@ export const useStore = defineStore('main', {
         }
         if (notYet.size) state.messages.push(systemMessage([...notYet].join('\n')))
 
-        for (const name of new Set(notFound)) {
-          const registered = state.manualCourses.some(
+        const isRegisteredManual = (name) =>
+          state.manualCourses.some(
             (row) =>
               row.学年 === year && (term === null || row.学期 === term) && row.科目名 === name,
           )
-          if (registered) continue
+        for (const name of notFound.filter(isRegisteredManual)) already.add(name)
+        if (already.size) {
+          const lines = [...already].map((name) => `${name}はすでに登録されています．`)
+          state.messages.push(systemMessage(lines.join('\n')))
+        }
+
+        for (const name of new Set(notFound)) {
+          if (isRegisteredManual(name)) continue
           state.messages.push(
             systemMessage(
               `「${name}」がデータベースに見つかりませんでした．` +
