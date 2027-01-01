@@ -230,7 +230,7 @@ function subscribeToStorage(store) {
         globalThis.localStorage?.setItem(storageKey, snapshot)
         previous = snapshot
       } catch {
-        // 保存できない場合も、ブラウザを開いている間は現在の状態を使用できる。
+        // 保存できない場合も，ブラウザを開いている間は現在の状態を使用できる．
       }
     },
     { detached: true, flush: 'sync' },
@@ -282,7 +282,7 @@ function registerRequiredCourses(store, intro = '', outro = '') {
   let message = `${intro}${year}年の必修科目を${addedCount}件，時間割に登録しました．`
   if (自分で登録が必要な必修の科目名の一覧.length) {
     message +=
-      `\n${自分で登録が必要な必修の科目名の一覧.join('、')}は，` +
+      `\n${自分で登録が必要な必修の科目名の一覧.join('，')}は，` +
       '「集中・インターネット」欄から自分のクラスを登録してください．'
     if (!配当年次の有無) message += '配当年次に注意して，今の学年の科目だけを登録してください．'
   }
@@ -410,7 +410,7 @@ export const useStore = defineStore('main', {
           state.messages.push(
             systemMessage(
               `「${name}」の候補から科目名とクラスを選んで送り直してください．` +
-                `\n候補：${options.join('、')}\n例）${heading}\n${example}`,
+                `\n候補：${options.join('，')}\n例）${heading}\n${example}`,
             ),
           )
         }
@@ -574,7 +574,7 @@ export const useStore = defineStore('main', {
       if (index !== -1) removalList.splice(index, 1)
     },
 
-    // results は科目コード・クラスまたは科目名と、修得状況の組の配列。
+    // results は科目コード・クラスまたは科目名と，修得状況の組の配列．
     advanceTerm(results = []) {
       const meta = this.meta
       if (!meta || !Array.isArray(results)) return

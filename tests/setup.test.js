@@ -290,7 +290,7 @@ describe('「以上」と送ったときの必修の自動登録', () => {
     }
     expect(new Set(page.courseNames())).toEqual(new Set(terms.秋))
 
-    const thesis = month === '4月' ? '卒業論文Ⅰ、卒業論文Ⅱ' : '卒業論文Ⅱ'
+    const thesis = month === '4月' ? '卒業論文Ⅰ，卒業論文Ⅱ' : '卒業論文Ⅱ'
     if (year === 4) {
       expect(文).toContain(
         `\n${thesis}は，「集中・インターネット」欄から自分のクラスを登録してください．`,
@@ -313,7 +313,7 @@ describe('「以上」と送ったときの必修の自動登録', () => {
         `入力ありがとうございます．${year}年の必修科目を0件，時間割に登録しました．`,
       )
       const [names, rest] = guide.split('は，')
-      expect(names.split('、').sort()).toEqual(numbers.map((n) => `情報工学研究実験${n}`))
+      expect(names.split('，').sort()).toEqual(numbers.map((n) => `情報工学研究実験${n}`))
       expect(rest).toBe(
         '「集中・インターネット」欄から自分のクラスを登録してください．配当年次に注意して，今の学年の科目だけを登録してください．',
       )
