@@ -134,7 +134,7 @@ function findCoursesByName({ fullNames, aliases }, courseName) {
   return fullNames.get(name) ?? aliases.get(name) ?? []
 }
 
-// 過去の修得科目を聞き返すときも、一覧の解析と同じ表記ゆれ・別名を扱う。
+// 過去の修得科目を聞き返すときも，一覧の解析と同じ表記ゆれ・別名を扱う．
 export function getCourseListCandidates(database, courseName) {
   return findCoursesByName(indexCourseNames(database), courseName)
 }
